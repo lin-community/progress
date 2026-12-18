@@ -1,0 +1,297 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestFormatDurationMs(t: ^testing.Test) {
+	t.Equal(FormatDurationMs(-1500), "00:00")
+	t.Equal(FormatDurationMs(0), "00:00")
+	t.Equal(FormatDurationMs(999), "00:00")
+	t.Equal(FormatDurationMs(5000), "00:05")
+	t.Equal(FormatDurationMs(5900), "00:05")
+	t.Equal(FormatDurationMs(134000), "02:14")
+	t.Equal(FormatDurationMs(3599000), "59:59")
+	t.Equal(FormatDurationMs(3600000), "1:00:00")
+	t.Equal(FormatDurationMs(3909000), "1:05:09")
+	t.Equal(FormatDurationMs(360000000), "100:00:00")
+}
+
+@Test
+fun TestFormatBytes(t: ^testing.Test) {
+	t.Equal(FormatBytes(-42), "0 B")
+	t.Equal(FormatBytes(0), "0 B")
+	t.Equal(FormatBytes(512), "512 B")
+	t.Equal(FormatBytes(1023), "1023 B")
+	t.Equal(FormatBytes(1024), "1.0 KiB")
+	t.Equal(FormatBytes(1536), "1.5 KiB")
+	t.Equal(FormatBytes(1048575), "1.0 MiB")
+	t.Equal(FormatBytes(33554432), "32.0 MiB")
+	t.Equal(FormatBytes(2576980378), "2.4 GiB")
+	t.Equal(FormatBytes(1099511627776), "1.0 TiB")
+	t.Equal(FormatBytes(1125899906842624), "1.0 PiB")
+	t.Equal(FormatBytes(9223372036854775807), "8.0 EiB")
+}
+
+@Test
+fun TestBarPercentagesClampingAndZeroTotalSafety(t: ^testing.Test) {
+	var bar = Bar.New(100)
+	bar.SetWidth(10)
+	bar.SetStyle(.Ascii)
+
+	// 0%
+	t.Equal(bar.current, 0)
+	t.Equal(bar.Ratio(), 0.0)
+	t.Equal(bar.Percent(), 0.0)
+	t.Equal(bar.RenderBar(), "[          ]")
+
+	// 50%
+	bar.Add(49)
+	bar.Inc()
+	t.Equal(bar.current, 50)
+	t.Equal(bar.Ratio(), 0.5)
+	t.Equal(bar.Percent(), 50.0)
+	t.Equal(bar.RenderBar(), "[====>     ]")
+
+	// 100%
+	bar.Add(50)
+	t.Equal(bar.current, 100)
+	t.Equal(bar.Ratio(), 1.0)
+	t.Equal(bar.Percent(), 100.0)
+	t.Equal(bar.RenderBar(), "[==========]")
+
+	// Overflow / underflow clamping
+	bar.Add(999)
+	t.Equal(bar.current, 100)
+	bar.Set(5000)
+	t.Equal(bar.current, 100)
+	bar.Set(-25)
+	t.Equal(bar.current, 0)
+	bar.Add(-100)
+	t.Equal(bar.current, 0)
+	bar.Add(9223372036854775807)
+	t.Equal(bar.current, 100)
+	bar.Add(-9223372036854775807 - 1)
+	t.Equal(bar.current, 0)
+
+	// Width clamping <= 0 -> 1
+	bar.SetWidth(0)
+	t.Equal(bar.width, 1)
+	bar.Set(100)
+	t.Equal(bar.RenderBar(), "[=]")
+
+	// Zero-total and negative-total indeterminate safety
+	var zeroBar = Bar.New(0)
+	zeroBar.SetWidth(6)
+	zeroBar.SetStyle(.Block)
+	t.Equal(zeroBar.Ratio(), 0.0)
+	t.Equal(zeroBar.Percent(), 0.0)
+	t.Equal(zeroBar.EtaMs(1000), 0)
+	t.Equal(zeroBar.RatePerSec(0), 0.0)
+	zeroBar.Inc()
+	zeroBar.Add(24)
+	t.Equal(zeroBar.current, 25)
+	t.Equal(zeroBar.Ratio(), 0.0)
+	t.Equal(zeroBar.RatePerSec(500), 50.0)
+	t.Equal(zeroBar.RenderAt(500), "░░░░░░ 25 50.0/s")
+
+	var negTotalBytes = Bar.NewBytes(-1)
+	negTotalBytes.SetWidth(4)
+	negTotalBytes.Add(1536)
+	negTotalBytes.Add(-2048)
+	t.Equal(negTotalBytes.current, 0)
+	negTotalBytes.Set(1536)
+	t.Equal(negTotalBytes.RenderAt(1000), "░░░░ 1.5 KiB 1.5 KiB/s")
+}
+
+@Test
+fun TestBarStylesAndSmoothEighths(t: ^testing.Test) {
+	// Ascii exact `[====>    ]` with width 9 at 5/9
+	var asciiBar = Bar.New(9)
+	asciiBar.SetWidth(9)
+	asciiBar.SetStyle(.Ascii)
+	asciiBar.Set(5)
+	t.Equal(asciiBar.RenderBar(), "[====>    ]")
+	asciiBar.Set(1)
+	t.Equal(asciiBar.RenderBar(), "[>        ]")
+
+	// Block `████░░░░`
+	var blockBar = Bar.New(100)
+	blockBar.SetWidth(8)
+	blockBar.SetStyle(.Block)
+	t.Equal(blockBar.RenderBar(), "░░░░░░░░")
+	blockBar.Set(50)
+	t.Equal(blockBar.RenderBar(), "████░░░░")
+	blockBar.Set(100)
+	t.Equal(blockBar.RenderBar(), "████████")
+
+	// Line `━━━━────`
+	var lineBar = Bar.New(100)
+	lineBar.SetWidth(8)
+	lineBar.SetStyle(.Line)
+	t.Equal(lineBar.RenderBar(), "────────")
+	lineBar.Set(50)
+	t.Equal(lineBar.RenderBar(), "━━━━────")
+	lineBar.Set(100)
+	t.Equal(lineBar.RenderBar(), "━━━━━━━━")
+
+	// Smooth sub-cell Unicode eighths `▏▎▍▌▋▊▉█`
+	var smooth1 = Bar.New(8)
+	smooth1.SetWidth(1)
+	smooth1.SetStyle(.Smooth)
+	let expectedSingle: List[String] = ["[ ]", "[▏]", "[▎]", "[▍]", "[▌]", "[▋]", "[▊]", "[▉]", "[█]"]
+	var step: I64 = 0
+	for step <= 8 {
+		smooth1.Set(step)
+		t.Equal(smooth1.RenderBar(), expectedSingle[step])
+		step += 1
+	}
+
+	var smooth8 = Bar.New(64)
+	smooth8.SetWidth(8)
+	smooth8.SetStyle(.Smooth)
+	smooth8.Set(33)
+	t.Equal(smooth8.RenderBar(), "[████▏   ]")
+	smooth8.Set(36)
+	t.Equal(smooth8.RenderBar(), "[████▌   ]")
+	smooth8.Set(39)
+	t.Equal(smooth8.RenderBar(), "[████▉   ]")
+	smooth8.Set(64)
+	t.Equal(smooth8.RenderBar(), "[████████]")
+
+	// Custom BarChars (head-based & sub-block-based)
+	let customHead = BarChars.New("<", "#", ">", ".", ">")
+	var customBar = Bar.New(8)
+	customBar.SetWidth(8)
+	customBar.SetStyle(.Custom(customHead))
+	customBar.Set(4)
+	t.Equal(customBar.RenderBar(), "<###>....>")
+
+	let customTri = BarChars.WithSubBlocks("|", "▓", "·", "|", ["░", "▒"])
+	var triBar = Bar.New(6)
+	triBar.SetWidth(2)
+	triBar.SetStyle(.Custom(customTri))
+	triBar.Set(4)
+	t.Equal(triBar.RenderBar(), "|▓░|")
+	triBar.Set(5)
+	t.Equal(triBar.RenderBar(), "|▓▒|")
+}
+
+@Test
+fun TestBarThroughputEtaAndDeterministicRender(t: ^testing.Test) {
+	var dl = Bar.NewBytes(33554432) // 32.0 MiB
+	dl.SetWidth(8)
+	dl.SetStyle(.Block)
+	dl.SetPrefix("fetch")
+	dl.SetMessage("lin-darwin-arm64.tar.gz")
+
+	// At 0%: rate is 0 B/s, ETA is --:--
+	t.Equal(dl.EtaMs(0), 0)
+	t.Equal(dl.RatePerSec(0), 0.0)
+	t.Equal(dl.RenderAt(0), "fetch ░░░░░░░░ 0.0% 0 B/32.0 MiB 0 B/s ETA --:-- lin-darwin-arm64.tar.gz")
+
+	// At 25% (8.0 MiB) in 2000 ms -> 4.0 MiB/s, remaining 24.0 MiB -> ETA 6000 ms (00:06)
+	dl.Set(8388608)
+	t.Equal(dl.RatePerSec(2000), 4194304.0)
+	t.Equal(dl.EtaMs(2000), 6000)
+	t.Equal(dl.RenderAt(2000), "fetch ██░░░░░░ 25.0% 8.0 MiB/32.0 MiB 4.0 MiB/s ETA 00:06 lin-darwin-arm64.tar.gz")
+
+	// ANSI draw framing: `\r` + line + `\u{1B}[K`
+	let drawn = dl.DrawLineAt(2000)
+	t.Assert(drawn.StartsWith("\rfetch ██░░░░░░"), "draw line must start with carriage return")
+	t.Assert(drawn.EndsWith("\x1B[K"), "draw line must end with ANSI clear-to-EOL")
+
+	// Toggle ETA & Rate visibility
+	dl.SetShowEta(false)
+	dl.SetShowRate(false)
+	t.Equal(dl.RenderAt(2000), "fetch ██░░░░░░ 25.0% 8.0 MiB/32.0 MiB lin-darwin-arm64.tar.gz")
+
+	// Re-enable and finish via FinishAt -> marks complete, updates message, appends `\x1B[K\n`
+	dl.SetShowEta(true)
+	dl.SetShowRate(true)
+	let finalLine = dl.FinishAt(8000, "complete")
+	t.Assert(dl.finished, "bar should be marked finished")
+	t.Equal(dl.current, 33554432)
+	t.Equal(dl.EtaMs(8000), 0)
+	t.Equal(finalLine, "\rfetch ████████ 100.0% 32.0 MiB/32.0 MiB 4.0 MiB/s ETA 00:00 complete\x1B[K\n")
+
+	// README smooth byte bar example check
+	var readmeBar = Bar.NewBytes(33554432)
+	readmeBar.SetWidth(20)
+	readmeBar.SetStyle(.Smooth)
+	readmeBar.SetPrefix("download")
+	readmeBar.SetMessage("lin-0.1.0.tar.gz")
+	readmeBar.Set(16777216)
+	t.Equal(readmeBar.RenderAt(2000), "download [██████████          ] 50.0% 16.0 MiB/32.0 MiB 8.0 MiB/s ETA 00:02 lin-0.1.0.tar.gz")
+
+	// Live wall-clock Render() smoke check
+	let live = dl.Render()
+	t.Assert(live.Contains("100.0%"), "live Render() should contain completion percentage")
+}
+
+@Test
+fun TestSpinnerPresetsAndCustomFrames(t: ^testing.Test) {
+	// Dots (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`)
+	var dots = Spinner.WithMessage(.Dots, "Resolving dependencies")
+	t.Equal(dots.frames.Len(), 10)
+	t.Equal(dots.FrameAt(0), "⠋")
+	t.Equal(dots.FrameAt(9), "⠏")
+	t.Equal(dots.FrameAt(10), "⠋")
+	t.Equal(dots.FrameAt(-1), "⠏")
+	t.Equal(dots.Render(), "⠋ Resolving dependencies")
+	dots.Tick()
+	dots.Tick()
+	t.Equal(dots.Render(), "⠹ Resolving dependencies")
+	dots.SetMessage("Compiling")
+	t.Equal(dots.RenderAt(4), "⠼ Compiling")
+	t.Equal(dots.FinishSymbol("✓", "Done"), "✓ Done")
+	t.Equal(dots.FinishSymbol("✗", ""), "✗")
+
+	// Prefix support on Spinner
+	dots.SetPrefix("[1/4]")
+	t.Equal(dots.RenderAt(0), "[1/4] ⠋ Compiling")
+	t.Equal(dots.FinishSymbol("✓", "Done"), "[1/4] ✓ Done")
+	t.Equal(dots.DrawLineAt(0), "\r[1/4] ⠋ Compiling\x1B[K")
+	t.Equal(dots.FinishLine("✓", "Done"), "\r[1/4] ✓ Done\x1B[K\n")
+
+	// Line (`-`, `\`, `|`, `/`)
+	let lineSp = Spinner.New(.Line)
+	t.Equal(lineSp.FrameAt(0), "-")
+	t.Equal(lineSp.FrameAt(1), "\\")
+	t.Equal(lineSp.FrameAt(2), "|")
+	t.Equal(lineSp.FrameAt(3), "/")
+	t.Equal(lineSp.FrameAt(4), "-")
+	t.Equal(lineSp.Render(), "-")
+
+	// Arc (`◜◠◝◞◡◟`)
+	let arcSp = Spinner.New(.Arc)
+	t.Equal(arcSp.frames.Len(), 6)
+	t.Equal(arcSp.FrameAt(0), "◜")
+	t.Equal(arcSp.FrameAt(5), "◟")
+	t.Equal(arcSp.FrameAt(6), "◜")
+
+	// Arrow & Bounce presets
+	let arrowSp = Spinner.New(.Arrow)
+	t.Equal(arrowSp.frames.Len(), 8)
+	t.Equal(arrowSp.FrameAt(0), "←")
+	t.Equal(arrowSp.FrameAt(4), "→")
+
+	let bounceSp = Spinner.New(.Bounce)
+	t.Equal(bounceSp.frames.Len(), 4)
+	t.Equal(bounceSp.FrameAt(0), "⠁")
+	t.Equal(bounceSp.FrameAt(2), "⠄")
+
+	// Custom frames + defensive copy + empty-list safety
+	var srcFrames: List[String] = ["[.  ]", "[.. ]", "[...]"]
+	var custom = Spinner.Custom(srcFrames)
+	srcFrames.Set(0, "MUTATED")
+	custom.SetMessage("Uploading")
+	t.Equal(custom.RenderAt(0), "[.  ] Uploading")
+	t.Equal(custom.RenderAt(2), "[...] Uploading")
+	t.Equal(custom.RenderAt(3), "[.  ] Uploading")
+
+	var emptyCustom = Spinner.Custom([])
+	t.Equal(emptyCustom.FrameAt(0), "")
+	t.Equal(emptyCustom.FrameAt(-5), "")
+	emptyCustom.SetMessage("Waiting")
+	t.Equal(emptyCustom.Render(), "Waiting")
+}

@@ -1,0 +1,683 @@
+//! Zero-dependency terminal progress bars, smooth Unicode bars, throughput/ETA estimators, and CLI spinners for Lin.
+
+import std.time
+
+fun Pad2(n: I64) -> String {
+	if n < 10 {
+		"0" + I64ToString(n)
+	} else {
+		I64ToString(n)
+	}
+}
+
+fun FormatTenths(val: F64) -> String {
+	if val <= 0.0 { return "0.0" }
+	if val >= 9.0e17 { return "900000000000000000.0" }
+	let tenths = (val * 10.0 + 0.5) as I64
+	let whole = tenths / 10
+	let frac = tenths % 10
+	I64ToString(whole) + "." + I64ToString(frac)
+}
+
+fun AppendRepeated(sb: StringBuilder, s: String, count: I64) {
+	if count <= 0 || s.Len() == 0 { return }
+	var i: I64 = 0
+	for i < count {
+		sb.Append(s)
+		i += 1
+	}
+}
+
+/// Formats a duration in milliseconds as `MM:SS` (under 1 hour) or `H:MM:SS` (1 hour and above).
+/// Negative durations clamp cleanly to `"00:00"`.
+pub fun FormatDurationMs(ms: I64) -> String {
+	let totalSec = if ms <= 0 { 0 } else { ms / 1000 }
+	let hours = totalSec / 3600
+	let mins = totalSec % 3600 / 60
+	let secs = totalSec % 60
+	if hours > 0 {
+		I64ToString(hours) + ":" + Pad2(mins) + ":" + Pad2(secs)
+	} else {
+		Pad2(mins) + ":" + Pad2(secs)
+	}
+}
+
+/// Formats a byte count using human-readable IEC binary units (`B`, `KiB`, `MiB`, `GiB`, `TiB`, `PiB`, `EiB`).
+/// Counts below 1024 render as `<N> B`; larger values render with one decimal place (e.g. `1.5 KiB`, `32.0 MiB`).
+pub fun FormatBytes(bytes: I64) -> String {
+	if bytes <= 0 { return "0 B" }
+	if bytes < 1024 { return I64ToString(bytes) + " B" }
+	let units: List[String] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
+	var v = bytes as F64 / 1024.0
+	var idx: I64 = 0
+	for idx + 1 < units.Len() && v >= 1023.95 {
+		v = v / 1024.0
+		idx += 1
+	}
+	FormatTenths(v) + " " + units[idx]
+}
+
+fun FormatByteRate(bytesPerSec: F64) -> String {
+	if bytesPerSec <= 0.0 { return "0 B/s" }
+	if bytesPerSec < 1024.0 {
+		let rounded = (bytesPerSec + 0.5) as I64
+		if rounded < 1024 { return I64ToString(rounded) + " B/s" }
+	}
+	let units: List[String] = ["KiB/s", "MiB/s", "GiB/s", "TiB/s", "PiB/s", "EiB/s"]
+	var v = bytesPerSec / 1024.0
+	var idx: I64 = 0
+	for idx + 1 < units.Len() && v >= 1023.95 {
+		v = v / 1024.0
+		idx += 1
+	}
+	FormatTenths(v) + " " + units[idx]
+}
+
+fun FormatItemRate(itemsPerSec: F64) -> String {
+	FormatTenths(itemsPerSec) + "/s"
+}
+
+/// Custom glyph specification for rendering a progress bar track.
+pub struct BarChars {
+	pub leftBracket: String = "["
+	pub rightBracket: String = "]"
+	pub fill: String = "="
+	pub head: String = ">"
+	pub empty: String = " "
+	pub subBlocks: List[String] = []
+}
+
+def BarChars {
+	/// Creates a custom `BarChars` glyph configuration without sub-cell partial blocks.
+	pub fun New(leftBracket: String, fill: String, head: String, empty: String, rightBracket: String) -> BarChars {
+		BarChars{
+			leftBracket: leftBracket
+			rightBracket: rightBracket
+			fill: fill
+			head: head
+			empty: empty
+			subBlocks: []
+		}
+	}
+
+	/// Creates a custom `BarChars` configuration with sub-cell partial glyphs (from smallest fraction to largest).
+
+	pub fun WithSubBlocks(leftBracket: String, fill: String, empty: String, rightBracket: String, subBlocks: List[String]) -> BarChars {
+		let copied: List[String] = []
+		for g in subBlocks {
+			copied.Push(g)
+		}
+		BarChars{
+			leftBracket: leftBracket
+			rightBracket: rightBracket
+			fill: fill
+			head: ""
+			empty: empty
+			subBlocks: copied
+		}
+	}
+}
+
+/// Visual track style presets (and custom glyph override) for `Bar`.
+pub enum BarStyle {
+	Ascii
+	Block
+	Smooth
+	Line
+	Custom(BarChars)
+}
+
+def BarStyle {
+	/// Resolves the `BarChars` glyph configuration for `self`.
+	pub fun Chars(self) -> BarChars {
+		match self {
+			.Ascii => BarChars{
+				leftBracket: "["
+				rightBracket: "]"
+				fill: "="
+				head: ">"
+				empty: " "
+				subBlocks: []
+			}
+			.Block => BarChars{
+				leftBracket: ""
+				rightBracket: ""
+				fill: "█"
+				head: ""
+				empty: "░"
+				subBlocks: []
+			}
+			.Smooth => BarChars{
+				leftBracket: "["
+				rightBracket: "]"
+				fill: "█"
+				head: ""
+				empty: " "
+				subBlocks: ["▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"]
+			}
+			.Line => BarChars{
+				leftBracket: ""
+				rightBracket: ""
+				fill: "━"
+				head: ""
+				empty: "─"
+				subBlocks: []
+			}
+			.Custom(chars) => chars
+		}
+	}
+}
+
+/// Terminal progress bar with configurable styles, throughput rate, ETA estimation, and deterministic rendering.
+pub struct Bar {
+	pub total: I64
+	pub current: I64 = 0
+	pub width: I64 = 30
+	pub style: BarStyle = .Block
+	pub prefix: String = ""
+	pub message: String = ""
+	pub showEta: Bool = true
+	pub showRate: Bool = true
+	pub isBytes: Bool = false
+	pub finished: Bool = false
+	pub startNanos: I64 = 0
+}
+
+def Bar {
+	/// Creates a progress bar tracking `total` discrete items (indeterminate if `total <= 0`).
+	pub fun New(total: I64) -> Bar {
+		Bar{
+			total: total
+			current: 0
+			width: 30
+			style: .Block
+			prefix: ""
+			message: ""
+			showEta: true
+			showRate: true
+			isBytes: false
+			finished: false
+			startNanos: time.NowNanos()
+		}
+	}
+
+	/// Creates a progress bar tracking `totalBytes` bytes, formatting counts and throughput in IEC byte units (`KiB`, `MiB/s`, etc.).
+
+	pub fun NewBytes(totalBytes: I64) -> Bar {
+		Bar{
+			total: totalBytes
+			current: 0
+			width: 30
+			style: .Block
+			prefix: ""
+			message: ""
+			showEta: true
+			showRate: true
+			isBytes: true
+			finished: false
+			startNanos: time.NowNanos()
+		}
+	}
+
+	/// Sets the inner track cell width (clamped to at least `1`).
+
+	pub fun SetWidth(var self, width: I64) {
+		self.width = if width < 1 { 1 } else { width }
+	}
+
+	/// Sets the visual track style preset or custom `BarChars`.
+
+	pub fun SetStyle(var self, style: BarStyle) {
+		self.style = style
+	}
+
+	/// Sets the leading prefix label rendered before the bar.
+
+	pub fun SetPrefix(var self, prefix: String) {
+		self.prefix = prefix
+	}
+
+	/// Sets the trailing status message rendered after statistics.
+
+	pub fun SetMessage(var self, msg: String) {
+		self.message = msg
+	}
+
+	/// Enables or disables remaining time (`ETA`) display.
+
+	pub fun SetShowEta(var self, show: Bool) {
+		self.showEta = show
+	}
+
+	/// Enables or disables throughput rate display.
+
+	pub fun SetShowRate(var self, show: Bool) {
+		self.showRate = show
+	}
+
+	/// Sets the current progress position, clamping to `0..=total` when `total > 0` or `>= 0` when indeterminate (`total <= 0`).
+
+	pub fun Set(var self, current: I64) {
+		if current <= 0 {
+			self.current = 0
+			return
+		}
+		if self.total > 0 && current > self.total {
+			self.current = self.total
+		} else {
+			self.current = current
+		}
+	}
+
+	/// Advances (or rewinds) progress by `delta`, clamping safely without integer overflow.
+
+	pub fun Add(var self, delta: I64) {
+		if self.current < 0 {
+			self.current = 0
+		}
+		if self.total > 0 && self.current > self.total {
+			self.current = self.total
+		}
+		if delta >= 0 {
+			if self.total > 0 {
+				let rem = self.total - self.current
+				if delta >= rem {
+					self.current = self.total
+				} else {
+					self.current += delta
+				}
+			} else {
+				let maxRem = 9223372036854775807 - self.current
+				if delta >= maxRem {
+					self.current = 9223372036854775807
+				} else {
+					self.current += delta
+				}
+			}
+		} else {
+			let neg = if delta == -9223372036854775807 - 1 { 9223372036854775807 } else { -delta }
+			if neg >= self.current {
+				self.current = 0
+			} else {
+				self.current -= neg
+			}
+		}
+	}
+
+	/// Increments progress by `1`.
+
+	pub fun Inc(var self) {
+		self.Add(1)
+	}
+
+	/// Returns completion ratio in `0.0..=1.0` (returns `0.0` safely when `total <= 0`).
+
+	pub fun Ratio(self) -> F64 {
+		if self.total <= 0 || self.current <= 0 { return 0.0 }
+		if self.current >= self.total { return 1.0 }
+		self.current as F64 / self.total as F64
+	}
+
+	/// Returns completion percentage in `0.0..=100.0` (returns `0.0` safely when `total <= 0`).
+
+	pub fun Percent(self) -> F64 {
+		self.Ratio() * 100.0
+	}
+
+	/// Computes throughput in items (or bytes) per second at `elapsedMs` milliseconds.
+
+	pub fun RatePerSec(self, elapsedMs: I64) -> F64 {
+		if elapsedMs <= 0 || self.current <= 0 { return 0.0 }
+		self.current as F64 * 1000.0 / elapsedMs as F64
+	}
+
+	/// Estimates remaining duration in milliseconds given `elapsedMs` elapsed milliseconds.
+	/// Returns `0` when complete, indeterminate (`total <= 0`), at `0` progress, or `elapsedMs <= 0`.
+
+	pub fun EtaMs(self, elapsedMs: I64) -> I64 {
+		if self.total <= 0 || self.current <= 0 || elapsedMs <= 0 || self.current >= self.total {
+			return 0
+		}
+		let rem = self.total - self.current
+		let est = rem as F64 * elapsedMs as F64 / self.current as F64
+		if est >= 9.0e18 { return 9223372036854775807 }
+		(est + 0.5) as I64
+	}
+
+	/// Returns monotonic elapsed milliseconds since this `Bar` was created.
+
+	pub fun ElapsedMs(self) -> I64 {
+		let ns = time.ElapsedNanos(self.startNanos)
+		if ns <= 0 {
+			0
+		} else {
+			ns / 1000000
+		}
+	}
+
+	/// Renders only the visual bar track (including brackets if configured by `self.style`).
+
+	pub fun RenderBar(self) -> String {
+		let w = if self.width < 1 { 1 } else { self.width }
+		let chars = self.style.Chars()
+		let sb = StringBuilder.New()
+		sb.Append(chars.leftBracket)
+
+		let ratio = self.Ratio()
+		let rawSubs = chars.subBlocks
+		var partialCount = rawSubs.Len()
+		if partialCount >= 2 && rawSubs[partialCount - 1] == chars.fill {
+			partialCount -= 1
+		}
+
+		if partialCount > 0 {
+			let stepsPerCell = partialCount + 1
+			let maxUnits = w * stepsPerCell
+			var units: I64 = 0
+			if ratio >= 1.0 {
+				units = maxUnits
+			} else if ratio > 0.0 {
+				units = (ratio * maxUnits as F64 + 1.0e-9) as I64
+				if units < 0 {
+					units = 0
+				}
+				if units > maxUnits {
+					units = maxUnits
+				}
+			}
+			let fullCells = units / stepsPerCell
+			let rem = units % stepsPerCell
+			AppendRepeated(sb, chars.fill, fullCells)
+			if rem > 0 {
+				sb.Append(rawSubs[rem - 1])
+				AppendRepeated(sb, chars.empty, w - fullCells - 1)
+			} else {
+				AppendRepeated(sb, chars.empty, w - fullCells)
+			}
+		} else {
+			var filled: I64 = 0
+			if ratio >= 1.0 {
+				filled = w
+			} else if ratio > 0.0 {
+				filled = (ratio * w as F64 + 1.0e-9) as I64
+				if filled < 0 {
+					filled = 0
+				}
+				if filled > w {
+					filled = w
+				}
+			}
+			if chars.head != "" && filled > 0 && filled < w {
+				AppendRepeated(sb, chars.fill, filled - 1)
+				sb.Append(chars.head)
+				AppendRepeated(sb, chars.empty, w - filled)
+			} else {
+				AppendRepeated(sb, chars.fill, filled)
+				AppendRepeated(sb, chars.empty, w - filled)
+			}
+		}
+
+		sb.Append(chars.rightBracket)
+		sb.Build()
+	}
+
+	/// Pure deterministic renderer returning the single-line progress status at `elapsedMs`.
+
+	pub fun RenderAt(self, elapsedMs: I64) -> String {
+		let sb = StringBuilder.New()
+		if self.prefix != "" {
+			sb.Append(self.prefix)
+			sb.AppendByte(b' ')
+		}
+		sb.Append(self.RenderBar())
+
+		let clampedCur = if self.current < 0 { 0 } else { self.current }
+		if self.total > 0 {
+			sb.AppendByte(b' ')
+			sb.Append(FormatTenths(self.Percent()))
+			sb.AppendByte(b'%')
+
+			sb.AppendByte(b' ')
+			if self.isBytes {
+				sb.Append(FormatBytes(clampedCur))
+				sb.AppendByte(b'/')
+				sb.Append(FormatBytes(self.total))
+			} else {
+				sb.Append(I64ToString(clampedCur))
+				sb.AppendByte(b'/')
+				sb.Append(I64ToString(self.total))
+			}
+		} else {
+			sb.AppendByte(b' ')
+			if self.isBytes {
+				sb.Append(FormatBytes(clampedCur))
+			} else {
+				sb.Append(I64ToString(clampedCur))
+			}
+		}
+
+		if self.showRate {
+			sb.AppendByte(b' ')
+			let rate = self.RatePerSec(elapsedMs)
+			if self.isBytes {
+				sb.Append(FormatByteRate(rate))
+			} else {
+				sb.Append(FormatItemRate(rate))
+			}
+		}
+
+		if self.showEta && self.total > 0 {
+			sb.Append(" ETA ")
+			if clampedCur >= self.total {
+				sb.Append("00:00")
+			} else if clampedCur <= 0 || elapsedMs <= 0 {
+				sb.Append("--:--")
+			} else {
+				sb.Append(FormatDurationMs(self.EtaMs(elapsedMs)))
+			}
+		}
+
+		if self.message != "" {
+			sb.AppendByte(b' ')
+			sb.Append(self.message)
+		}
+
+		sb.Build()
+	}
+
+	/// Renders the progress bar using the live monotonic elapsed clock.
+
+	pub fun Render(self) -> String {
+		self.RenderAt(self.ElapsedMs())
+	}
+
+	/// Formats the carriage-return ANSI redraw sequence (`\r` + line + `\u{1B}[K`) at `elapsedMs`.
+
+	pub fun DrawLineAt(self, elapsedMs: I64) -> String {
+		"\r" + self.RenderAt(elapsedMs) + "\x1B[K"
+	}
+
+	/// Writes `\r`, the rendered progress line, and ANSI clear-to-EOL (`\u{1B}[K`) to stdout.
+
+	pub fun Draw(self) {
+		Print(self.DrawLineAt(self.ElapsedMs()))
+	}
+
+	/// Marks the progress bar complete (`current = total` when `total > 0`), updates `message` if `doneMsg != ""`,
+	/// and returns the final carriage-return ANSI line terminated by `\x1B[K\n` at `elapsedMs`.
+
+	pub fun FinishAt(var self, elapsedMs: I64, doneMsg: String) -> String {
+		if self.total > 0 {
+			self.current = self.total
+		}
+		if doneMsg != "" {
+			self.message = doneMsg
+		}
+		self.finished = true
+		self.DrawLineAt(elapsedMs) + "\n"
+	}
+
+	/// Marks the progress bar complete (`current = total` when `total > 0`), updates `message` if `doneMsg != ""`,
+	/// and writes the final line terminated by `\x1B[K\n` to stdout.
+
+	pub fun Finish(var self, doneMsg: String) {
+		Print(self.FinishAt(self.ElapsedMs(), doneMsg))
+	}
+}
+
+/// Built-in CLI spinner animation presets.
+pub enum SpinnerKind {
+	Dots
+	Line
+	Arc
+	Arrow
+	Bounce
+}
+
+def SpinnerKind {
+	/// Returns the animation frame sequence for `self`.
+	pub fun Frames(self) -> List[String] {
+		match self {
+			.Dots => ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+			.Line => ["-", "\\", "|", "/"]
+			.Arc => ["◜", "◠", "◝", "◞", "◡", "◟"]
+			.Arrow => ["←", "↖", "↑", "↗", "→", "↘", "↓", "↙"]
+			.Bounce => ["⠁", "⠂", "⠄", "⠂"]
+		}
+	}
+}
+
+/// Animated CLI spinner supporting preset kinds and custom frame sequences.
+pub struct Spinner {
+	pub frames: List[String]
+	pub step: I64 = 0
+	pub message: String = ""
+	pub prefix: String = ""
+}
+
+def Spinner {
+	/// Creates a spinner initialized at step `0` using a `SpinnerKind` preset.
+	pub fun New(kind: SpinnerKind) -> Spinner {
+		Spinner{
+			frames: kind.Frames()
+			step: 0
+			message: ""
+			prefix: ""
+		}
+	}
+
+	/// Creates a spinner initialized with a `SpinnerKind` preset and initial `msg`.
+
+	pub fun WithMessage(kind: SpinnerKind, msg: String) -> Spinner {
+		Spinner{
+			frames: kind.Frames()
+			step: 0
+			message: msg
+			prefix: ""
+		}
+	}
+
+	/// Creates a spinner with custom animation `frames` (defensively copied).
+
+	pub fun Custom(frames: List[String]) -> Spinner {
+		let copied: List[String] = []
+		for f in frames {
+			copied.Push(f)
+		}
+		Spinner{
+			frames: copied
+			step: 0
+			message: ""
+			prefix: ""
+		}
+	}
+
+	/// Advances the spinner by one frame step.
+
+	pub fun Tick(var self) {
+		self.step += 1
+	}
+
+	/// Sets the message displayed next to the active spinner frame.
+
+	pub fun SetMessage(var self, msg: String) {
+		self.message = msg
+	}
+
+	/// Sets an optional prefix displayed before the active spinner frame.
+
+	pub fun SetPrefix(var self, prefix: String) {
+		self.prefix = prefix
+	}
+
+	/// Returns the spinner glyph at `step` (wrapping cyclically, and handling negative steps or empty frames safely).
+
+	pub fun FrameAt(self, step: I64) -> String {
+		let n = self.frames.Len()
+		if n == 0 { return "" }
+		var idx = step % n
+		if idx < 0 {
+			idx += n
+		}
+		self.frames[idx]
+	}
+
+	/// Renders the spinner line at `step` (`[prefix ]<frame>[ <message>]`).
+
+	pub fun RenderAt(self, step: I64) -> String {
+		let frame = self.FrameAt(step)
+		self.FinishSymbol(frame, self.message)
+	}
+
+	/// Renders the spinner line at the current `self.step`.
+
+	pub fun Render(self) -> String {
+		self.RenderAt(self.step)
+	}
+
+	/// Formats a terminal completion status line replacing the spinner glyph with `symbol` and `msg` (e.g. `✓ Done`).
+
+	pub fun FinishSymbol(self, symbol: String, msg: String) -> String {
+		let sb = StringBuilder.New()
+		if self.prefix != "" {
+			sb.Append(self.prefix)
+		}
+		if symbol != "" {
+			if sb.Len() > 0 {
+				sb.AppendByte(b' ')
+			}
+			sb.Append(symbol)
+		}
+		if msg != "" {
+			if sb.Len() > 0 {
+				sb.AppendByte(b' ')
+			}
+			sb.Append(msg)
+		}
+		sb.Build()
+	}
+
+	/// Formats the carriage-return ANSI redraw sequence (`\r` + spinner line + `\x1B[K`) at `step`.
+
+	pub fun DrawLineAt(self, step: I64) -> String {
+		"\r" + self.RenderAt(step) + "\x1B[K"
+	}
+
+	/// Writes `\r`, the current spinner line, and ANSI clear-to-EOL (`\x1B[K`) to stdout.
+
+	pub fun Draw(self) {
+		Print(self.DrawLineAt(self.step))
+	}
+
+	/// Formats the final completion symbol and message line (`\r` + line + `\x1B[K\n`).
+
+	pub fun FinishLine(self, symbol: String, msg: String) -> String {
+		"\r" + self.FinishSymbol(symbol, msg) + "\x1B[K\n"
+	}
+
+	/// Writes the final completion symbol and message line terminated by `\x1B[K\n` to stdout.
+
+	pub fun Finish(self, symbol: String, msg: String) {
+		Print(self.FinishLine(symbol, msg))
+	}
+}
