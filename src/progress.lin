@@ -584,11 +584,11 @@ def TerminalWidthCache {
 		let fb = if fallback < 1 { DEFAULT_TERMINAL_WIDTH } else { fallback }
 		TerminalWidthCache{
 			state: box TerminalWidthState{
-			cached: fb
-			valid: false
-			fallback: fb
-			probes: 0
-		}
+				cached: fb
+				valid: false
+				fallback: fb
+				probes: 0
+			}
 		}
 	}
 
