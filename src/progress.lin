@@ -22,8 +22,8 @@ fun AppendFormatTenths(sb: StringBuilder, val: F64) {
 		sb.Append("0.0")
 		return
 	}
-	if val >= 9.0e17 {
-		sb.Append("900000000000000000.0")
+	if val >= TENTHS_MAX_VALUE {
+		sb.Append(TENTHS_MAX_TEXT)
 		return
 	}
 	let tenths = (val * 10.0 + 0.5) as I64
@@ -67,28 +67,74 @@ fun AppendFormatDurationMs(sb: StringBuilder, ms: I64) {
 
 const I64_MAX: I64 = 9223372036854775807
 const I64_MIN: I64 = -9223372036854775807 - 1
-const IEC_UNITS: List[String] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
-const RATE_UNITS: List[String] = ["KiB/s", "MiB/s", "GiB/s", "TiB/s", "PiB/s", "EiB/s"]
+const DEFAULT_TERMINAL_WIDTH: I64 = 80
+const I64_DIGIT_BUFFER_SIZE: I64 = 24
+const TENTHS_MAX_VALUE: F64 = 9.0e17
+const TENTHS_MAX_TEXT: String = "900000000000000000.0"
+const BYTE_UNIT_THRESHOLD: I64 = 1024
+const BYTES_PER_KIB: F64 = 1024.0
+const BYTE_UNIT_ROLLOVER: F64 = 1023.95
+const ETA_BOUND_MS: F64 = 9.0e18
+const IEC_UNIT_COUNT: I64 = 6
+const RATE_UNIT_COUNT: I64 = 6
+const SMOOTH_STEPS_PER_CELL: I64 = 8
+
+// WORKAROUND(lin): const List values are re-materialized on every use (see LIN_ISSUES.md #ISSUE-024),
+// so hot render paths resolve unit names via match helpers instead of a const list.
+fun ByteUnitName(idx: I64) -> String {
+	match idx {
+		0 => "KiB"
+		1 => "MiB"
+		2 => "GiB"
+		3 => "TiB"
+		4 => "PiB"
+		_ => "EiB"
+	}
+}
+
+fun RateUnitName(idx: I64) -> String {
+	match idx {
+		0 => "KiB/s"
+		1 => "MiB/s"
+		2 => "GiB/s"
+		3 => "TiB/s"
+		4 => "PiB/s"
+		_ => "EiB/s"
+	}
+}
+
+fun SmoothSubBlockAt(idx: I64) -> String {
+	match idx {
+		0 => "▏"
+		1 => "▎"
+		2 => "▍"
+		3 => "▌"
+		4 => "▋"
+		5 => "▊"
+		6 => "▉"
+		_ => "█"
+	}
+}
 
 fun AppendFormatBytes(sb: StringBuilder, bytes: I64) {
 	if bytes <= 0 {
 		sb.Append("0 B")
 		return
 	}
-	if bytes < 1024 {
+	if bytes < BYTE_UNIT_THRESHOLD {
 		sb.AppendI64(bytes)
 		sb.Append(" B")
 		return
 	}
-	var v = bytes as F64 / 1024.0
+	var v = bytes as F64 / BYTES_PER_KIB
 	var idx: I64 = 0
-	for idx + 1 < IEC_UNITS.Len() && v >= 1023.95 {
-		v = v / 1024.0
+	for idx + 1 < IEC_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
+		v = v / BYTES_PER_KIB
 		idx += 1
 	}
 	AppendFormatTenths(sb, v)
 	sb.AppendByte(b' ')
-	sb.Append(IEC_UNITS[idx])
+	sb.Append(ByteUnitName(idx))
 }
 
 /// Formats a duration in milliseconds as `MM:SS` (under 1 hour) or `H:MM:SS` (1 hour and above).
@@ -112,23 +158,23 @@ fun AppendFormatByteRate(sb: StringBuilder, bytesPerSec: F64) {
 		sb.Append("0 B/s")
 		return
 	}
-	if bytesPerSec < 1024.0 {
+	if bytesPerSec < BYTES_PER_KIB {
 		let rounded = (bytesPerSec + 0.5) as I64
-		if rounded < 1024 {
+		if rounded < BYTE_UNIT_THRESHOLD {
 			sb.AppendI64(rounded)
 			sb.Append(" B/s")
 			return
 		}
 	}
-	var v = bytesPerSec / 1024.0
+	var v = bytesPerSec / BYTES_PER_KIB
 	var idx: I64 = 0
-	for idx + 1 < RATE_UNITS.Len() && v >= 1023.95 {
-		v = v / 1024.0
+	for idx + 1 < RATE_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
+		v = v / BYTES_PER_KIB
 		idx += 1
 	}
 	AppendFormatTenths(sb, v)
 	sb.AppendByte(b' ')
-	sb.Append(RATE_UNITS[idx])
+	sb.Append(RateUnitName(idx))
 }
 
 fun FormatByteRate(bytesPerSec: F64) -> String {
@@ -239,6 +285,89 @@ def BarStyle {
 	}
 }
 
+struct BarRenderGlyphs {
+	leftBracket: String
+	rightBracket: String
+	fill: String
+	head: String
+	empty: String
+	smooth: Bool
+	subBlocks: ?List[String]
+}
+
+fun ResolveRenderGlyphs(style: BarStyle) -> BarRenderGlyphs {
+	match style {
+		.Ascii => BarRenderGlyphs{
+			leftBracket: "["
+			rightBracket: "]"
+			fill: "="
+			head: ">"
+			empty: " "
+			smooth: false
+			subBlocks: .None
+		}
+		.Block => BarRenderGlyphs{
+			leftBracket: ""
+			rightBracket: ""
+			fill: "█"
+			head: ""
+			empty: "░"
+			smooth: false
+			subBlocks: .None
+		}
+		.Smooth => BarRenderGlyphs{
+			leftBracket: "["
+			rightBracket: "]"
+			fill: "█"
+			head: ""
+			empty: " "
+			smooth: true
+			subBlocks: .None
+		}
+		.Line => BarRenderGlyphs{
+			leftBracket: ""
+			rightBracket: ""
+			fill: "━"
+			head: ""
+			empty: "─"
+			smooth: false
+			subBlocks: .None
+		}
+		.Custom(chars) => BarRenderGlyphs{
+			leftBracket: chars.leftBracket
+			rightBracket: chars.rightBracket
+			fill: chars.fill
+			head: chars.head
+			empty: chars.empty
+			smooth: false
+			subBlocks: .Some(chars.subBlocks)
+		}
+	}
+}
+
+fun AppendBarHeadCells(var out: LineBuffer, ratio: F64, w: I64, fill: String, head: String, empty: String) {
+	var filled: I64 = 0
+	if ratio >= 1.0 {
+		filled = w
+	} else if ratio > 0.0 {
+		filled = (ratio * w as F64 + 1.0e-9) as I64
+		if filled < 0 {
+			filled = 0
+		}
+		if filled > w {
+			filled = w
+		}
+	}
+	if head != "" && filled > 0 && filled < w {
+		out.AppendRepeated(fill, filled - 1)
+		out.Append(head)
+		out.AppendRepeated(empty, w - filled)
+	} else {
+		out.AppendRepeated(fill, filled)
+		out.AppendRepeated(empty, w - filled)
+	}
+}
+
 // --- Reusable Output Buffer & Terminal Width Cache ---
 
 /// Reusable byte buffer for assembling terminal output lines without intermediate string allocations.
@@ -300,7 +429,7 @@ def LineBuffer {
 		} else {
 			u = n as U64
 		}
-		var tmp: Array[U8, 24] = Array.Zero()
+		var tmp: Array[U8, I64_DIGIT_BUFFER_SIZE] = Array.Zero()
 		var count: I64 = 0
 		for u > 0u64 {
 			tmp.Set(count, b'0' as U8 + (u % 10u64) as U8)
@@ -331,8 +460,8 @@ def LineBuffer {
 			self.Append("0.0")
 			return
 		}
-		if val >= 9.0e17 {
-			self.Append("900000000000000000.0")
+		if val >= TENTHS_MAX_VALUE {
+			self.Append(TENTHS_MAX_TEXT)
 			return
 		}
 		let tenths = (val * 10.0 + 0.5) as I64
@@ -347,20 +476,20 @@ def LineBuffer {
 			self.Append("0 B")
 			return
 		}
-		if bytes < 1024 {
+		if bytes < BYTE_UNIT_THRESHOLD {
 			self.AppendI64(bytes)
 			self.Append(" B")
 			return
 		}
-		var v = bytes as F64 / 1024.0
+		var v = bytes as F64 / BYTES_PER_KIB
 		var idx: I64 = 0
-		for idx + 1 < IEC_UNITS.Len() && v >= 1023.95 {
-			v = v / 1024.0
+		for idx + 1 < IEC_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
+			v = v / BYTES_PER_KIB
 			idx += 1
 		}
 		self.AppendTenths(v)
 		self.AppendByte(b' ')
-		self.Append(IEC_UNITS[idx])
+		self.Append(ByteUnitName(idx))
 	}
 
 	/// Appends byte rate formatted with IEC units per second.
@@ -369,23 +498,23 @@ def LineBuffer {
 			self.Append("0 B/s")
 			return
 		}
-		if bytesPerSec < 1024.0 {
+		if bytesPerSec < BYTES_PER_KIB {
 			let rounded = (bytesPerSec + 0.5) as I64
-			if rounded < 1024 {
+			if rounded < BYTE_UNIT_THRESHOLD {
 				self.AppendI64(rounded)
 				self.Append(" B/s")
 				return
 			}
 		}
-		var v = bytesPerSec / 1024.0
+		var v = bytesPerSec / BYTES_PER_KIB
 		var idx: I64 = 0
-		for idx + 1 < RATE_UNITS.Len() && v >= 1023.95 {
-			v = v / 1024.0
+		for idx + 1 < RATE_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
+			v = v / BYTES_PER_KIB
 			idx += 1
 		}
 		self.AppendTenths(v)
 		self.AppendByte(b' ')
-		self.Append(RATE_UNITS[idx])
+		self.Append(RateUnitName(idx))
 	}
 
 	/// Appends item rate formatted as `<tenths>/s`.
@@ -413,15 +542,9 @@ def LineBuffer {
 		}
 	}
 
-	/// Materializes the buffered bytes as a `String` without mutating the buffer.
+	/// Materializes the buffered bytes as a single `String` copy without mutating the buffer.
 	pub fun Build(self) -> String {
-		let sb = StringBuilder.New()
-		var i: I64 = 0
-		for i < self.bytes.Len() {
-			sb.AppendByte(self.bytes[i])
-			i += 1
-		}
-		sb.Build()
+		String.FromBytes(self.bytes)
 	}
 }
 
@@ -457,7 +580,7 @@ fun ParsePositiveI64(raw: String) -> I64 {
 def TerminalWidthCache {
 	/// Creates a width cache with `fallback` columns used when `COLUMNS` is unset or invalid.
 	pub fun New(fallback: I64) -> TerminalWidthCache {
-		let fb = if fallback < 1 { 80 } else { fallback }
+		let fb = if fallback < 1 { DEFAULT_TERMINAL_WIDTH } else { fallback }
 		TerminalWidthCache{
 			state: box TerminalWidthState{
 			cached: fb
@@ -502,9 +625,12 @@ pub struct ProgressLineRenderer {
 }
 
 def ProgressLineRenderer {
-	/// Creates a renderer with fallback terminal width `80`.
+	/// Creates a renderer with fallback terminal width `DEFAULT_TERMINAL_WIDTH` (80 columns).
 	pub fun New() -> ProgressLineRenderer {
-		ProgressLineRenderer{ buf: LineBuffer.New(); widths: TerminalWidthCache.New(80) }
+		ProgressLineRenderer{
+			buf: LineBuffer.New()
+			widths: TerminalWidthCache.New(DEFAULT_TERMINAL_WIDTH)
+		}
 	}
 
 	/// Creates a renderer with an explicit fallback terminal column width.
@@ -532,6 +658,13 @@ def ProgressLineRenderer {
 	/// Renders `bar` using the live elapsed clock into the reused buffer.
 	pub fun Render(var self, bar: Bar) -> String {
 		self.RenderAt(bar, bar.ElapsedMs())
+	}
+
+	/// Clears `out` and renders `bar` using the live elapsed clock into it.
+	///
+	/// Zero-allocation alternative to `Render` for callers that own a reusable `LineBuffer`.
+	pub fun RenderInto(var self, var out: LineBuffer, bar: Bar) {
+		self.RenderAtInto(var out, bar, bar.ElapsedMs())
 	}
 
 	/// Clears `out` and writes the carriage-return ANSI redraw line for `bar` into it.
@@ -739,7 +872,7 @@ def Bar {
 		}
 		let rem = self.total - self.current
 		let est = rem as F64 * elapsedMs as F64 / self.current as F64
-		if est >= 9.0e18 { return I64_MAX }
+		if est >= ETA_BOUND_MS { return I64_MAX }
 		(est + 0.5) as I64
 	}
 
@@ -758,18 +891,12 @@ def Bar {
 
 	pub fun RenderBarInto(self, var out: LineBuffer) {
 		let w = if self.width < 1 { 1 } else { self.width }
-		let chars = self.style.Chars()
-		out.Append(chars.leftBracket)
+		let g = ResolveRenderGlyphs(self.style)
+		out.Append(g.leftBracket)
 
 		let ratio = self.Ratio()
-		let rawSubs = chars.subBlocks
-		var partialCount = rawSubs.Len()
-		if partialCount >= 2 && rawSubs[partialCount - 1] == chars.fill {
-			partialCount -= 1
-		}
-
-		if partialCount > 0 {
-			let stepsPerCell = partialCount + 1
+		if g.smooth {
+			let stepsPerCell = SMOOTH_STEPS_PER_CELL
 			let maxUnits = w * stepsPerCell
 			var units: I64 = 0
 			if ratio >= 1.0 {
@@ -785,37 +912,55 @@ def Bar {
 			}
 			let fullCells = units / stepsPerCell
 			let rem = units % stepsPerCell
-			out.AppendRepeated(chars.fill, fullCells)
+			out.AppendRepeated(g.fill, fullCells)
 			if rem > 0 {
-				out.Append(rawSubs[rem - 1])
-				out.AppendRepeated(chars.empty, w - fullCells - 1)
+				out.Append(SmoothSubBlockAt(rem - 1))
+				out.AppendRepeated(g.empty, w - fullCells - 1)
 			} else {
-				out.AppendRepeated(chars.empty, w - fullCells)
+				out.AppendRepeated(g.empty, w - fullCells)
 			}
 		} else {
-			var filled: I64 = 0
-			if ratio >= 1.0 {
-				filled = w
-			} else if ratio > 0.0 {
-				filled = (ratio * w as F64 + 1.0e-9) as I64
-				if filled < 0 {
-					filled = 0
+			match g.subBlocks {
+				.Some(rawSubs) => {
+					var partialCount = rawSubs.Len()
+					if partialCount >= 2 && rawSubs[partialCount - 1] == g.fill {
+						partialCount -= 1
+					}
+					if partialCount > 0 {
+						let stepsPerCell = partialCount + 1
+						let maxUnits = w * stepsPerCell
+						var units: I64 = 0
+						if ratio >= 1.0 {
+							units = maxUnits
+						} else if ratio > 0.0 {
+							units = (ratio * maxUnits as F64 + 1.0e-9) as I64
+							if units < 0 {
+								units = 0
+							}
+							if units > maxUnits {
+								units = maxUnits
+							}
+						}
+						let fullCells = units / stepsPerCell
+						let rem = units % stepsPerCell
+						out.AppendRepeated(g.fill, fullCells)
+						if rem > 0 {
+							out.Append(rawSubs[rem - 1])
+							out.AppendRepeated(g.empty, w - fullCells - 1)
+						} else {
+							out.AppendRepeated(g.empty, w - fullCells)
+						}
+					} else {
+						AppendBarHeadCells(var out, ratio, w, g.fill, g.head, g.empty)
+					}
 				}
-				if filled > w {
-					filled = w
+				.None => {
+					AppendBarHeadCells(var out, ratio, w, g.fill, g.head, g.empty)
 				}
-			}
-			if chars.head != "" && filled > 0 && filled < w {
-				out.AppendRepeated(chars.fill, filled - 1)
-				out.Append(chars.head)
-				out.AppendRepeated(chars.empty, w - filled)
-			} else {
-				out.AppendRepeated(chars.fill, filled)
-				out.AppendRepeated(chars.empty, w - filled)
 			}
 		}
 
-		out.Append(chars.rightBracket)
+		out.Append(g.rightBracket)
 	}
 
 	/// Renders only the visual bar track (including brackets if configured by `self.style`).
@@ -904,6 +1049,12 @@ def Bar {
 		self.RenderAt(self.ElapsedMs())
 	}
 
+	/// Appends the live progress status at the current monotonic elapsed clock into `out`.
+
+	pub fun RenderInto(self, var out: LineBuffer) {
+		self.RenderAtInto(var out, self.ElapsedMs())
+	}
+
 	/// Appends the carriage-return ANSI redraw sequence (`\r` + line + `\u{1B}[K`) into `out` at `elapsedMs`.
 
 	pub fun DrawLineAtInto(self, var out: LineBuffer, elapsedMs: I64) {
@@ -931,7 +1082,7 @@ def Bar {
 	/// Marks the progress bar complete (`current = total` when `total > 0`), updates `message` if `doneMsg != ""`,
 	/// and returns the final carriage-return ANSI line terminated by `\x1B[K\n` at `elapsedMs`.
 
-	pub fun FinishAt(var self, elapsedMs: I64, doneMsg: String) -> String {
+	pub fun FinishAtInto(var self, var out: LineBuffer, elapsedMs: I64, doneMsg: String) {
 		if self.total > 0 {
 			self.current = self.total
 		}
@@ -939,7 +1090,16 @@ def Bar {
 			self.message = doneMsg
 		}
 		self.finished = true
-		self.DrawLineAt(elapsedMs) + "\n"
+		self.DrawLineAtInto(var out, elapsedMs)
+		out.AppendByte(b'\n')
+	}
+
+	/// Marks the progress bar complete and appends the final carriage-return ANSI line terminated by `\x1B[K\n` into `out`.
+
+	pub fun FinishAt(var self, elapsedMs: I64, doneMsg: String) -> String {
+		var out = LineBuffer.New()
+		self.FinishAtInto(var out, elapsedMs, doneMsg)
+		out.Build()
 	}
 
 	/// Marks the progress bar complete (`current = total` when `total > 0`), updates `message` if `doneMsg != ""`,
@@ -1047,11 +1207,19 @@ def Spinner {
 		self.frames[idx]
 	}
 
+	/// Appends the spinner line at `step` (`[prefix ]<frame>[ <message>]`) into `out`.
+
+	pub fun RenderAtInto(self, var out: LineBuffer, step: I64) {
+		let frame = self.FrameAt(step)
+		self.FinishSymbolInto(var out, frame, self.message)
+	}
+
 	/// Renders the spinner line at `step` (`[prefix ]<frame>[ <message>]`).
 
 	pub fun RenderAt(self, step: I64) -> String {
-		let frame = self.FrameAt(step)
-		self.FinishSymbol(frame, self.message)
+		var out = LineBuffer.New()
+		self.RenderAtInto(var out, step)
+		out.Build()
 	}
 
 	/// Renders the spinner line at the current `self.step`.
@@ -1060,44 +1228,85 @@ def Spinner {
 		self.RenderAt(self.step)
 	}
 
+	/// Appends the spinner line at the current `self.step` into `out`.
+
+	pub fun RenderInto(self, var out: LineBuffer) {
+		self.RenderAtInto(var out, self.step)
+	}
+
+	/// Appends a completion status line replacing the spinner glyph with `symbol` and `msg` (e.g. `✓ Done`) into `out`.
+
+	pub fun FinishSymbolInto(self, var out: LineBuffer, symbol: String, msg: String) {
+		var wrote = false
+		if self.prefix != "" {
+			out.Append(self.prefix)
+			wrote = true
+		}
+		if symbol != "" {
+			if wrote {
+				out.AppendByte(b' ')
+			}
+			out.Append(symbol)
+			wrote = true
+		}
+		if msg != "" {
+			if wrote {
+				out.AppendByte(b' ')
+			}
+			out.Append(msg)
+		}
+	}
+
 	/// Formats a terminal completion status line replacing the spinner glyph with `symbol` and `msg` (e.g. `✓ Done`).
 
 	pub fun FinishSymbol(self, symbol: String, msg: String) -> String {
-		let sb = StringBuilder.New()
-		if self.prefix != "" {
-			sb.Append(self.prefix)
-		}
-		if symbol != "" {
-			if sb.Len() > 0 {
-				sb.AppendByte(b' ')
-			}
-			sb.Append(symbol)
-		}
-		if msg != "" {
-			if sb.Len() > 0 {
-				sb.AppendByte(b' ')
-			}
-			sb.Append(msg)
-		}
-		sb.Build()
+		var out = LineBuffer.New()
+		self.FinishSymbolInto(var out, symbol, msg)
+		out.Build()
 	}
 
-	/// Formats the carriage-return ANSI redraw sequence (`\r` + spinner line + `\x1B[K`) at `step`.
+	/// Appends the carriage-return ANSI redraw sequence (`\r` + spinner line + `\u{1B}[K`) into `out` at `step`.
+
+	pub fun DrawLineAtInto(self, var out: LineBuffer, step: I64) {
+		out.AppendByte(b'\r')
+		self.RenderAtInto(var out, step)
+		out.Append("\x1B[K")
+	}
+
+	/// Formats the carriage-return ANSI redraw sequence (`\r` + spinner line + `\u{1B}[K`) at `step`.
 
 	pub fun DrawLineAt(self, step: I64) -> String {
-		"\r" + self.RenderAt(step) + "\x1B[K"
+		var out = LineBuffer.New()
+		self.DrawLineAtInto(var out, step)
+		out.Build()
 	}
 
-	/// Writes `\r`, the current spinner line, and ANSI clear-to-EOL (`\x1B[K`) to stdout.
+	/// Appends the live spinner redraw sequence at the current `self.step` into `out`.
+
+	pub fun DrawLineInto(self, var out: LineBuffer) {
+		self.DrawLineAtInto(var out, self.step)
+	}
+
+	/// Writes `\r`, the current spinner line, and ANSI clear-to-EOL (`\u{1B}[K`) to stdout.
 
 	pub fun Draw(self) {
 		Print(self.DrawLineAt(self.step))
 	}
 
-	/// Formats the final completion symbol and message line (`\r` + line + `\x1B[K\n`).
+	/// Appends the final completion symbol and message line (`\r` + line + `\u{1B}[K\n`) into `out`.
+
+	pub fun FinishLineInto(self, var out: LineBuffer, symbol: String, msg: String) {
+		out.AppendByte(b'\r')
+		self.FinishSymbolInto(var out, symbol, msg)
+		out.Append("\x1B[K\n")
+	}
+
+	/// Formats the final completion symbol and message line (`\r` + line + `\u{1B}[K\n`).
 
 	pub fun FinishLine(self, symbol: String, msg: String) -> String {
-		"\r" + self.FinishSymbol(symbol, msg) + "\x1B[K\n"
+		var out = LineBuffer.New()
+		self.FinishLineInto(var out, symbol, msg)
+		out.Build()
 	}
 
 	/// Writes the final completion symbol and message line terminated by `\x1B[K\n` to stdout.

@@ -419,3 +419,234 @@ fun BenchBarRenderAt(b: ^testing.Bench) {
 	b.SetBytes(120)
 	b.Iter(() => { b.Keep(holder.r.RenderAt(bar, 2000)) })
 }
+
+@Test
+fun TestSpinnerIntoRenderersReuseBuffer(t: ^testing.Test) {
+	var sp = Spinner.WithMessage(.Dots, "Compiling")
+	sp.SetPrefix("[1/4]")
+	sp.Tick()
+	sp.Tick()
+
+	var buf = LineBuffer.New()
+	buf.Append("stale")
+	sp.RenderAtInto(var buf, 4)
+	t.Equal(buf.Build(), "stale" + sp.RenderAt(4))
+	t.Equal(sp.RenderAt(4), "[1/4] ⠼ Compiling")
+
+	buf.Clear()
+	sp.RenderInto(var buf)
+	t.Equal(buf.Build(), sp.Render())
+
+	buf.Clear()
+	buf.Append("stale")
+	sp.FinishSymbolInto(var buf, "✓", "Done")
+	t.Equal(buf.Build(), "stale" + sp.FinishSymbol("✓", "Done"))
+
+	buf.Clear()
+	sp.DrawLineAtInto(var buf, 4)
+	t.Equal(buf.Build(), sp.DrawLineAt(4))
+	t.Equal(sp.DrawLineAt(4), "\r[1/4] ⠼ Compiling\x1B[K")
+
+	buf.Clear()
+	sp.DrawLineInto(var buf)
+	t.Equal(buf.Build(), "\r" + sp.Render() + "\x1B[K")
+
+	buf.Clear()
+	sp.FinishLineInto(var buf, "✓", "Done")
+	t.Equal(buf.Build(), sp.FinishLine("✓", "Done"))
+	t.Equal(sp.FinishLine("✓", "Done"), "\r[1/4] ✓ Done\x1B[K\n")
+
+	// Reuse the same buffer across animation frames and changing messages
+	var frame: I64 = 0
+	for frame < 16 {
+		sp.SetMessage("frame-" + I64ToString(frame))
+		buf.Clear()
+		sp.RenderAtInto(var buf, frame)
+		t.Equal(buf.Build(), sp.RenderAt(frame))
+		frame += 1
+	}
+
+	// Empty frames and spacing semantics match FinishSymbol for prefix-less spinners
+	let emptySp = Spinner.Custom([])
+	buf.Clear()
+	emptySp.FinishSymbolInto(var buf, "✓", "")
+	t.Equal(buf.Build(), emptySp.FinishSymbol("✓", ""))
+	buf.Clear()
+	emptySp.RenderAtInto(var buf, 0)
+	t.Equal(buf.Build(), emptySp.RenderAt(0))
+}
+
+@Test
+fun TestBarRenderAndFinishIntoPaths(t: ^testing.Test) {
+	var finishedBar = Bar.NewBytes(33554432)
+	finishedBar.SetWidth(12)
+	finishedBar.SetStyle(.Smooth)
+	finishedBar.SetPrefix("fetch")
+	finishedBar.SetMessage("pkg.tar.gz")
+	finishedBar.Set(8388608)
+
+	var referenceBar = Bar.NewBytes(33554432)
+	referenceBar.SetWidth(12)
+	referenceBar.SetStyle(.Smooth)
+	referenceBar.SetPrefix("fetch")
+	referenceBar.SetMessage("pkg.tar.gz")
+	referenceBar.Set(8388608)
+
+	var out = LineBuffer.New()
+	out.Append("stale")
+	finishedBar.FinishAtInto(var out, 2000, "complete")
+	let expectedFinish = "stale" + referenceBar.FinishAt(2000, "complete")
+	t.Equal(out.Build(), expectedFinish)
+	t.Assert(finishedBar.finished)
+	t.Equal(finishedBar.current, 33554432)
+	t.Equal(finishedBar.message, "complete")
+	t.Equal(finishedBar.RenderAt(2000), referenceBar.RenderAt(2000))
+
+	// Deterministic live-clock Into render at 0% (elapsed does not affect output)
+	var live = Bar.New(100)
+	live.SetWidth(8)
+	live.SetStyle(.Ascii)
+	live.SetPrefix("work")
+	live.SetShowRate(false)
+	live.SetShowEta(true)
+	let expectedLive = live.RenderAt(0)
+
+	out.Clear()
+	live.RenderInto(var out)
+	t.Equal(out.Build(), expectedLive)
+
+	var renderer = ProgressLineRenderer.New()
+	out.Append("stale")
+	renderer.RenderInto(var out, live)
+	t.Equal(out.Build(), expectedLive)
+
+	// Reuse buffer across repeated FinishAtInto calls
+	var reused = LineBuffer.New()
+	var round: I64 = 0
+	for round < 4 {
+		var b = Bar.New(10)
+		b.SetWidth(6)
+		b.SetStyle(.Block)
+		b.Set(round * 2)
+		reused.Clear()
+		b.FinishAtInto(var reused, 1000, "done")
+		t.Equal(reused.Build(), b.DrawLineAt(1000) + "\n")
+		round += 1
+	}
+}
+
+@Test
+fun TestBarIntoPipelinesMatchConvenienceApisAcrossStyles(t: ^testing.Test) {
+	let styles: List[BarStyle] = [.Ascii, .Block, .Smooth, .Line, .Custom(BarChars.New("<", "#", ">", ".", ">")), .Custom(BarChars.WithSubBlocks("|", "▓", "·", "|", ["░", "▒"]))]
+	let positions: List[I64] = [0, 1, 5, 10]
+
+	var out = LineBuffer.New()
+	var renderer = ProgressLineRenderer.New()
+	for style in styles {
+		var itemBar = Bar.New(10)
+		itemBar.SetWidth(8)
+		itemBar.SetStyle(style)
+		itemBar.SetPrefix("items")
+		itemBar.SetMessage("working")
+
+		var byteBar = Bar.NewBytes(1024 * 1024)
+		byteBar.SetWidth(10)
+		byteBar.SetStyle(style)
+		byteBar.SetPrefix("bytes")
+		byteBar.SetMessage("stream")
+
+		for pos in positions {
+			itemBar.Set(pos)
+			byteBar.Set(pos * 65536)
+
+			let expectedItem = itemBar.RenderAt(2500)
+			out.Clear()
+			itemBar.RenderAtInto(var out, 2500)
+			t.Equal(out.Build(), expectedItem)
+			out.Append("stale")
+			renderer.RenderAtInto(var out, itemBar, 2500)
+			t.Equal(out.Build(), expectedItem)
+
+			out.Clear()
+			itemBar.DrawLineAtInto(var out, 2500)
+			t.Equal(out.Build(), itemBar.DrawLineAt(2500))
+			out.Append("stale")
+			renderer.DrawLineAtInto(var out, itemBar, 2500)
+			t.Equal(out.Build(), itemBar.DrawLineAt(2500))
+
+			let expectedBytes = byteBar.RenderAt(2500)
+			out.Clear()
+			byteBar.RenderAtInto(var out, 2500)
+			t.Equal(out.Build(), expectedBytes)
+			out.Append("stale")
+			renderer.RenderAtInto(var out, byteBar, 2500)
+			t.Equal(out.Build(), expectedBytes)
+		}
+
+		let expectedBar = itemBar.RenderBar()
+		out.Clear()
+		itemBar.RenderBarInto(var out)
+		t.Equal(out.Build(), expectedBar)
+	}
+}
+
+@Test
+fun TestLineBufferFormattersMatchStringHelpers(t: ^testing.Test) {
+	let byteValues: List[I64] = [-1, 0, 511, 512, 1023, 1024, 1536, 1048575, 33554432, 9223372036854775807]
+	for v in byteValues {
+		var bytesBuf = LineBuffer.New()
+		bytesBuf.AppendBytes(v)
+		t.Equal(bytesBuf.Build(), FormatBytes(v))
+
+		var durationBuf = LineBuffer.New()
+		durationBuf.AppendDurationMs(v)
+		t.Equal(durationBuf.Build(), FormatDurationMs(v))
+	}
+
+	var clampBuf = LineBuffer.New()
+	clampBuf.AppendTenths(9.0e17)
+	t.Equal(clampBuf.Build(), "900000000000000000.0")
+	clampBuf.Clear()
+	clampBuf.AppendTenths(-1.0)
+	t.Equal(clampBuf.Build(), "0.0")
+}
+
+struct BenchBufferHolder {
+	buf: LineBuffer
+	spinner: Spinner
+}
+
+@Bench
+fun BenchBarRenderAtInto(b: ^testing.Bench) {
+	var bar = Bar.NewBytes(33554432)
+	bar.SetWidth(20)
+	bar.SetStyle(.Smooth)
+	bar.SetPrefix("download")
+	bar.SetMessage("lin-0.1.0.tar.gz")
+	bar.Set(16777216)
+	let holder = box BenchBufferHolder{
+		buf: LineBuffer.New()
+		spinner: Spinner.WithMessage(.Dots, "Compiling")
+	}
+	b.SetBytes(120)
+	b.Iter(() => {
+		holder.buf.Clear()
+		bar.RenderAtInto(var holder.buf, 2000)
+		b.Keep(holder.buf.Len())
+	})
+}
+
+@Bench
+fun BenchSpinnerRenderAtInto(b: ^testing.Bench) {
+	let holder = box BenchBufferHolder{
+		buf: LineBuffer.New()
+		spinner: Spinner.WithMessage(.Dots, "Compiling")
+	}
+	holder.spinner.SetPrefix("[1/4]")
+	b.SetBytes(24)
+	b.Iter(() => {
+		holder.buf.Clear()
+		holder.spinner.RenderAtInto(var holder.buf, 3)
+		b.Keep(holder.buf.Len())
+	})
+}
