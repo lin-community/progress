@@ -1,6 +1,11 @@
 @file:When(BuildTarget.IS_TEST)
 
+import std.os
 import std.testing
+
+struct BenchRendererHolder {
+	r: ProgressLineRenderer
+}
 
 @Test
 fun TestFormatDurationMs(t: ^testing.Test) {
@@ -294,4 +299,102 @@ fun TestSpinnerPresetsAndCustomFrames(t: ^testing.Test) {
 	t.Equal(emptyCustom.FrameAt(-5), "")
 	emptyCustom.SetMessage("Waiting")
 	t.Equal(emptyCustom.Render(), "Waiting")
+}
+
+@Test
+fun TestLineBufferRendererReuseAndTerminalWidthCache(t: ^testing.Test) {
+	// PRG-1: LineBuffer integer formatting edge cases
+	var lb = LineBuffer.New()
+	lb.AppendI64(0)
+	lb.AppendByte(b' ')
+	lb.AppendI64(-12345)
+	lb.AppendByte(b' ')
+	lb.AppendI64(9223372036854775807)
+	lb.AppendByte(b' ')
+	lb.AppendI64(-9223372036854775807 - 1)
+	t.Equal(lb.Build(), "0 -12345 9223372036854775807 -9223372036854775808")
+	lb.Clear()
+	t.Equal(lb.Len(), 0)
+	lb.Append("ok")
+	t.Equal(lb.Build(), "ok")
+
+	// ProgressLineRenderer output must match Bar.RenderAt / DrawLineAt byte-for-byte
+	var bar = Bar.NewBytes(33554432)
+	bar.SetWidth(12)
+	bar.SetStyle(.Block)
+	bar.SetPrefix("fetch")
+	bar.SetMessage("pkg.tar.gz")
+	bar.Set(8388608)
+
+	var renderer = ProgressLineRenderer.New()
+	let line1 = renderer.RenderAt(bar, 2000)
+	t.Equal(line1, bar.RenderAt(2000))
+	t.Equal(renderer.DrawLineAt(bar, 2000), bar.DrawLineAt(2000))
+
+	// Reuse same renderer across frames and geometry changes
+	bar.Set(16777216)
+	let line2 = renderer.RenderAt(bar, 4000)
+	t.Equal(line2, bar.RenderAt(4000))
+	bar.Set(33554432)
+	let line3 = renderer.RenderAt(bar, 8000)
+	t.Equal(line3, bar.RenderAt(8000))
+	var frame = 0
+	for frame < 16 {
+		let idx = I64ToString(frame * 100000)
+		bar.SetMessage("file-" + idx)
+		let l = renderer.RenderAt(bar, 8000)
+		t.Assert(l.Contains("100.0%"))
+		frame += 1
+	}
+
+	// TerminalWidthCache probes COLUMNS only once until Invalidate
+	let prevColumns = os.LookupEnv("COLUMNS")
+	let setRes = os.SetEnv("COLUMNS", "132")
+	var cache = TerminalWidthCache.New(80)
+	t.Equal(cache.Width(), 132)
+	t.Equal(cache.Width(), 132)
+	t.Equal(cache.Width(), 132)
+	t.Equal(cache.ProbeCount(), 1)
+	t.Equal(cache.Fallback(), 80)
+	cache.Invalidate()
+	t.Equal(cache.Width(), 132)
+	t.Equal(cache.ProbeCount(), 2)
+	_ = os.SetEnv("COLUMNS", "not-a-number")
+	cache.Invalidate()
+	t.Equal(cache.Width(), 80)
+	t.Equal(cache.ProbeCount(), 3)
+
+	var pr = ProgressLineRenderer.New()
+	t.Equal(pr.TerminalWidth(), 80)
+	t.Equal(pr.TerminalWidth(), 80)
+	t.Equal(pr.WidthProbeCount(), 1)
+	_ = pr.DrawLineAt(bar, 8000)
+	t.Equal(pr.WidthProbeCount(), 1)
+	pr.InvalidateWidth()
+	_ = pr.TerminalWidth()
+	t.Equal(pr.WidthProbeCount(), 2)
+
+	// Restore environment
+	match prevColumns {
+		.Some(v) => {
+			_ = os.SetEnv("COLUMNS", v)
+		}
+		.None => {
+			_ = os.UnsetEnv("COLUMNS")
+		}
+	}
+	_ = setRes
+}
+
+@Bench
+fun BenchBarRenderAt(b: ^testing.Bench) {
+	var bar = Bar.NewBytes(33554432)
+	bar.SetWidth(20)
+	bar.SetStyle(.Smooth)
+	bar.SetPrefix("download")
+	bar.SetMessage("lin-0.1.0.tar.gz")
+	bar.Set(16777216)
+	let holder = box BenchRendererHolder{ r: ProgressLineRenderer.New() }
+	b.SetBytes(120)
+	b.Iter(() => { b.Keep(holder.r.RenderAt(bar, 2000)) })
 }
