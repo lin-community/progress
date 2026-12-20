@@ -331,6 +331,27 @@ fun TestLineBufferRendererReuseAndTerminalWidthCache(t: ^testing.Test) {
 	t.Equal(line1, bar.RenderAt(2000))
 	t.Equal(renderer.DrawLineAt(bar, 2000), bar.DrawLineAt(2000))
 
+	// PRG-1: zero-allocation Into paths reuse caller-owned LineBuffer and overwrite prior contents
+	var reuseBuf = LineBuffer.New()
+	reuseBuf.Append("stale-junk")
+	bar.RenderBarInto(var reuseBuf)
+	t.Equal(reuseBuf.Build(), "stale-junk" + bar.RenderBar())
+	reuseBuf.Clear()
+	bar.RenderBarInto(var reuseBuf)
+	t.Equal(reuseBuf.Build(), bar.RenderBar())
+	reuseBuf.Clear()
+	bar.RenderAtInto(var reuseBuf, 2000)
+	t.Equal(reuseBuf.Build(), bar.RenderAt(2000))
+	reuseBuf.Clear()
+	bar.DrawLineAtInto(var reuseBuf, 2000)
+	t.Equal(reuseBuf.Build(), bar.DrawLineAt(2000))
+	reuseBuf.Append("stale")
+	renderer.RenderAtInto(var reuseBuf, bar, 2000)
+	t.Equal(reuseBuf.Build(), line1)
+	reuseBuf.Append("stale")
+	renderer.DrawLineAtInto(var reuseBuf, bar, 2000)
+	t.Equal(reuseBuf.Build(), bar.DrawLineAt(2000))
+
 	// Reuse same renderer across frames and geometry changes
 	bar.Set(16777216)
 	let line2 = renderer.RenderAt(bar, 4000)
