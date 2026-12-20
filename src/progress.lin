@@ -68,6 +68,7 @@ fun AppendFormatDurationMs(sb: StringBuilder, ms: I64) {
 const I64_MAX: I64 = 9223372036854775807
 const I64_MIN: I64 = -9223372036854775807 - 1
 const DEFAULT_TERMINAL_WIDTH: I64 = 80
+const MAX_BAR_WIDTH: I64 = 4096
 const I64_DIGIT_BUFFER_SIZE: I64 = 24
 const TENTHS_MAX_VALUE: F64 = 9.0e17
 const TENTHS_MAX_TEXT: String = "900000000000000000.0"
@@ -638,12 +639,11 @@ def ProgressLineRenderer {
 		ProgressLineRenderer{ buf: LineBuffer.New(); widths: TerminalWidthCache.New(fallbackWidth) }
 	}
 
-	/// Clears `out`, renders `bar` at `elapsedMs` into it, and returns nothing.
+	/// Appends the rendered progress line for `bar` at `elapsedMs` into `out` without clearing it.
 	///
 	/// Zero-allocation alternative to `RenderAt` for callers that own a reusable `LineBuffer`.
 	pub fun RenderAtInto(var self, var out: LineBuffer, bar: Bar, elapsedMs: I64) {
 		_ = self
-		out.Clear()
 		bar.RenderAtInto(var out, elapsedMs)
 	}
 
@@ -651,6 +651,7 @@ def ProgressLineRenderer {
 	///
 	/// For allocation-free rendering into a caller-owned buffer, use `RenderAtInto`.
 	pub fun RenderAt(var self, bar: Bar, elapsedMs: I64) -> String {
+		self.buf.Clear()
 		self.RenderAtInto(var self.buf, bar, elapsedMs)
 		self.buf.Build()
 	}
@@ -660,19 +661,18 @@ def ProgressLineRenderer {
 		self.RenderAt(bar, bar.ElapsedMs())
 	}
 
-	/// Clears `out` and renders `bar` using the live elapsed clock into it.
+	/// Appends `bar` rendered using the live elapsed clock into `out` without clearing it.
 	///
 	/// Zero-allocation alternative to `Render` for callers that own a reusable `LineBuffer`.
 	pub fun RenderInto(var self, var out: LineBuffer, bar: Bar) {
 		self.RenderAtInto(var out, bar, bar.ElapsedMs())
 	}
 
-	/// Clears `out` and writes the carriage-return ANSI redraw line for `bar` into it.
+	/// Appends the carriage-return ANSI redraw line for `bar` into `out` without clearing it.
 	///
 	/// Zero-allocation alternative to `DrawLineAt` for callers that own a reusable `LineBuffer`.
 	pub fun DrawLineAtInto(var self, var out: LineBuffer, bar: Bar, elapsedMs: I64) {
 		_ = self
-		out.Clear()
 		bar.DrawLineAtInto(var out, elapsedMs)
 	}
 
@@ -680,6 +680,7 @@ def ProgressLineRenderer {
 	///
 	/// For allocation-free rendering into a caller-owned buffer, use `DrawLineAtInto`.
 	pub fun DrawLineAt(var self, bar: Bar, elapsedMs: I64) -> String {
+		self.buf.Clear()
 		self.DrawLineAtInto(var self.buf, bar, elapsedMs)
 		self.buf.Build()
 	}
@@ -751,10 +752,16 @@ def Bar {
 		}
 	}
 
-	/// Sets the inner track cell width (clamped to at least `1`).
+	/// Sets the inner track cell width (clamped to `1..MAX_BAR_WIDTH`).
 
 	pub fun SetWidth(var self, width: I64) {
-		self.width = if width < 1 { 1 } else { width }
+		self.width = if width < 1 {
+			1
+		} else if width > MAX_BAR_WIDTH {
+			MAX_BAR_WIDTH
+		} else {
+			width
+		}
 	}
 
 	/// Sets the visual track style preset or custom `BarChars`.
@@ -890,7 +897,13 @@ def Bar {
 	/// Appends only the visual bar track (including brackets if configured by `self.style`) into `out`.
 
 	pub fun RenderBarInto(self, var out: LineBuffer) {
-		let w = if self.width < 1 { 1 } else { self.width }
+		let w = if self.width < 1 {
+			1
+		} else if self.width > MAX_BAR_WIDTH {
+			MAX_BAR_WIDTH
+		} else {
+			self.width
+		}
 		let g = ResolveRenderGlyphs(self.style)
 		out.Append(g.leftBracket)
 
@@ -1080,7 +1093,8 @@ def Bar {
 	}
 
 	/// Marks the progress bar complete (`current = total` when `total > 0`), updates `message` if `doneMsg != ""`,
-	/// and returns the final carriage-return ANSI line terminated by `\x1B[K\n` at `elapsedMs`.
+	/// and appends the final carriage-return ANSI line terminated by `\x1B[K\n` into `out` at `elapsedMs`
+	/// without clearing existing contents.
 
 	pub fun FinishAtInto(var self, var out: LineBuffer, elapsedMs: I64, doneMsg: String) {
 		if self.total > 0 {
@@ -1094,7 +1108,7 @@ def Bar {
 		out.AppendByte(b'\n')
 	}
 
-	/// Marks the progress bar complete and appends the final carriage-return ANSI line terminated by `\x1B[K\n` into `out`.
+	/// Marks the progress bar complete and returns the final carriage-return ANSI line terminated by `\x1B[K\n` at `elapsedMs`.
 
 	pub fun FinishAt(var self, elapsedMs: I64, doneMsg: String) -> String {
 		var out = LineBuffer.New()

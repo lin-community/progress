@@ -12,6 +12,10 @@ Zero-dependency terminal progress bars, smooth sub-cell Unicode bars, byte throu
 - **CLI Spinners (`Spinner`)**:
   - Built-in `SpinnerKind` presets: `Dots` (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`), `Line` (`-`, `\`, `|`, `/`), `Arc` (`◜◠◝◞◡◟`), `Arrow`, `Bounce`, plus `Spinner.Custom(frames)`.
   - `Tick()`, `FrameAt(step)`, `RenderAt(step)`, `Render()`, `Draw()`, and `FinishSymbol(symbol, msg)` / `Finish(symbol, msg)` (e.g. `✓ Done`).
+- **Reusable Buffers (`LineBuffer`, `ProgressLineRenderer`)**:
+  - `LineBuffer` is an append-only UTF-8 byte buffer with allocation-free integer, byte, rate, and duration formatters plus `Clear()`.
+  - Every `*Into` render method appends into the caller-owned `LineBuffer` **without clearing existing contents**; call `buf.Clear()` before reusing a buffer for a replacement frame.
+  - `ProgressLineRenderer` caches the terminal width probe and reuses its internal buffer across `RenderAt`/`DrawLineAt` calls.
 - **Formatting Helpers**:
   - `FormatDurationMs(ms)` (`00:05`, `02:14`, `1:05:09`)
   - `FormatBytes(bytes)` (`512 B`, `1.5 KiB`, `32.0 MiB`, `2.4 GiB`)
@@ -20,7 +24,7 @@ Zero-dependency terminal progress bars, smooth sub-cell Unicode bars, byte throu
 
 ```toml
 [dependencies]
-"lin-community/progress" = "0.1.0"
+"lin-community/progress" = "0.1.2"
 ```
 
 ```bash

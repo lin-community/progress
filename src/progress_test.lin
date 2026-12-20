@@ -84,6 +84,16 @@ fun TestBarPercentagesClampingAndZeroTotalSafety(t: ^testing.Test) {
 	bar.Set(100)
 	t.Equal(bar.RenderBar(), "[=]")
 
+	// Width upper bound applies via SetWidth and when the pub field is set directly
+	bar.SetWidth(5000)
+	t.Equal(bar.width, 4096)
+	bar.SetWidth(10)
+	bar.width = 5000
+	var wideBuf = LineBuffer.New()
+	bar.RenderBarInto(var wideBuf)
+	t.Equal(wideBuf.Len(), 4098) // clamped 4096 track cells + ASCII brackets
+	bar.SetWidth(10)
+
 	// Zero-total and negative-total indeterminate safety
 	var zeroBar = Bar.New(0)
 	zeroBar.SetWidth(6)
@@ -330,8 +340,9 @@ fun TestLineBufferRendererReuseAndTerminalWidthCache(t: ^testing.Test) {
 	let line1 = renderer.RenderAt(bar, 2000)
 	t.Equal(line1, bar.RenderAt(2000))
 	t.Equal(renderer.DrawLineAt(bar, 2000), bar.DrawLineAt(2000))
+	t.Equal(renderer.RenderAt(bar, 2000), line1)
 
-	// PRG-1: zero-allocation Into paths reuse caller-owned LineBuffer and overwrite prior contents
+	// PRG-1: zero-allocation Into paths append into caller-owned LineBuffer without clearing it
 	var reuseBuf = LineBuffer.New()
 	reuseBuf.Append("stale-junk")
 	bar.RenderBarInto(var reuseBuf)
@@ -345,12 +356,14 @@ fun TestLineBufferRendererReuseAndTerminalWidthCache(t: ^testing.Test) {
 	reuseBuf.Clear()
 	bar.DrawLineAtInto(var reuseBuf, 2000)
 	t.Equal(reuseBuf.Build(), bar.DrawLineAt(2000))
+	reuseBuf.Clear()
 	reuseBuf.Append("stale")
 	renderer.RenderAtInto(var reuseBuf, bar, 2000)
-	t.Equal(reuseBuf.Build(), line1)
+	t.Equal(reuseBuf.Build(), "stale" + line1)
+	reuseBuf.Clear()
 	reuseBuf.Append("stale")
 	renderer.DrawLineAtInto(var reuseBuf, bar, 2000)
-	t.Equal(reuseBuf.Build(), bar.DrawLineAt(2000))
+	t.Equal(reuseBuf.Build(), "stale" + bar.DrawLineAt(2000))
 
 	// Reuse same renderer across frames and geometry changes
 	bar.Set(16777216)
@@ -512,13 +525,15 @@ fun TestBarRenderAndFinishIntoPaths(t: ^testing.Test) {
 	let expectedLive = live.RenderAt(0)
 
 	out.Clear()
+	out.Append("stale")
 	live.RenderInto(var out)
-	t.Equal(out.Build(), expectedLive)
+	t.Equal(out.Build(), "stale" + expectedLive)
 
 	var renderer = ProgressLineRenderer.New()
+	out.Clear()
 	out.Append("stale")
 	renderer.RenderInto(var out, live)
-	t.Equal(out.Build(), expectedLive)
+	t.Equal(out.Build(), "stale" + expectedLive)
 
 	// Reuse buffer across repeated FinishAtInto calls
 	var reused = LineBuffer.New()
@@ -563,24 +578,30 @@ fun TestBarIntoPipelinesMatchConvenienceApisAcrossStyles(t: ^testing.Test) {
 			out.Clear()
 			itemBar.RenderAtInto(var out, 2500)
 			t.Equal(out.Build(), expectedItem)
+
+			out.Clear()
 			out.Append("stale")
 			renderer.RenderAtInto(var out, itemBar, 2500)
-			t.Equal(out.Build(), expectedItem)
+			t.Equal(out.Build(), "stale" + expectedItem)
 
 			out.Clear()
 			itemBar.DrawLineAtInto(var out, 2500)
 			t.Equal(out.Build(), itemBar.DrawLineAt(2500))
+
+			out.Clear()
 			out.Append("stale")
 			renderer.DrawLineAtInto(var out, itemBar, 2500)
-			t.Equal(out.Build(), itemBar.DrawLineAt(2500))
+			t.Equal(out.Build(), "stale" + itemBar.DrawLineAt(2500))
 
 			let expectedBytes = byteBar.RenderAt(2500)
 			out.Clear()
 			byteBar.RenderAtInto(var out, 2500)
 			t.Equal(out.Build(), expectedBytes)
+
+			out.Clear()
 			out.Append("stale")
 			renderer.RenderAtInto(var out, byteBar, 2500)
-			t.Equal(out.Build(), expectedBytes)
+			t.Equal(out.Build(), "stale" + expectedBytes)
 		}
 
 		let expectedBar = itemBar.RenderBar()
