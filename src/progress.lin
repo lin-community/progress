@@ -65,6 +65,8 @@ fun AppendFormatDurationMs(sb: StringBuilder, ms: I64) {
 	}
 }
 
+const I64_MAX: I64 = 9223372036854775807
+const I64_MIN: I64 = -9223372036854775807 - 1
 const IEC_UNITS: List[String] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
 const RATE_UNITS: List[String] = ["KiB/s", "MiB/s", "GiB/s", "TiB/s", "PiB/s", "EiB/s"]
 
@@ -445,7 +447,7 @@ fun ParsePositiveI64(raw: String) -> I64 {
 		let b = t.ByteAt(i)
 		if b < b'0' || b > b'9' { return 0 }
 		let d = (b - b'0') as I64
-		if v > (9223372036854775807 - d) / 10 { return 0 }
+		if v > (I64_MAX - d) / 10 { return 0 }
 		v = v * 10 + d
 		i += 1
 	}
@@ -510,10 +512,20 @@ def ProgressLineRenderer {
 		ProgressLineRenderer{ buf: LineBuffer.New(); widths: TerminalWidthCache.New(fallbackWidth) }
 	}
 
+	/// Clears `out`, renders `bar` at `elapsedMs` into it, and returns nothing.
+	///
+	/// Zero-allocation alternative to `RenderAt` for callers that own a reusable `LineBuffer`.
+	pub fun RenderAtInto(var self, var out: LineBuffer, bar: Bar, elapsedMs: I64) {
+		_ = self
+		out.Clear()
+		bar.RenderAtInto(var out, elapsedMs)
+	}
+
 	/// Renders `bar` at `elapsedMs`, reusing the internal buffer and returning the line string.
+	///
+	/// For allocation-free rendering into a caller-owned buffer, use `RenderAtInto`.
 	pub fun RenderAt(var self, bar: Bar, elapsedMs: I64) -> String {
-		self.buf.Clear()
-		bar.RenderAtInto(var self.buf, elapsedMs)
+		self.RenderAtInto(var self.buf, bar, elapsedMs)
 		self.buf.Build()
 	}
 
@@ -522,10 +534,20 @@ def ProgressLineRenderer {
 		self.RenderAt(bar, bar.ElapsedMs())
 	}
 
+	/// Clears `out` and writes the carriage-return ANSI redraw line for `bar` into it.
+	///
+	/// Zero-allocation alternative to `DrawLineAt` for callers that own a reusable `LineBuffer`.
+	pub fun DrawLineAtInto(var self, var out: LineBuffer, bar: Bar, elapsedMs: I64) {
+		_ = self
+		out.Clear()
+		bar.DrawLineAtInto(var out, elapsedMs)
+	}
+
 	/// Renders the carriage-return ANSI redraw line for `bar` into the reused buffer.
+	///
+	/// For allocation-free rendering into a caller-owned buffer, use `DrawLineAtInto`.
 	pub fun DrawLineAt(var self, bar: Bar, elapsedMs: I64) -> String {
-		self.buf.Clear()
-		bar.DrawLineAtInto(var self.buf, elapsedMs)
+		self.DrawLineAtInto(var self.buf, bar, elapsedMs)
 		self.buf.Build()
 	}
 
@@ -664,15 +686,15 @@ def Bar {
 					self.current += delta
 				}
 			} else {
-				let maxRem = 9223372036854775807 - self.current
+				let maxRem = I64_MAX - self.current
 				if delta >= maxRem {
-					self.current = 9223372036854775807
+					self.current = I64_MAX
 				} else {
 					self.current += delta
 				}
 			}
 		} else {
-			let neg = if delta == -9223372036854775807 - 1 { 9223372036854775807 } else { -delta }
+			let neg = if delta == I64_MIN { I64_MAX } else { -delta }
 			if neg >= self.current {
 				self.current = 0
 			} else {
@@ -717,7 +739,7 @@ def Bar {
 		}
 		let rem = self.total - self.current
 		let est = rem as F64 * elapsedMs as F64 / self.current as F64
-		if est >= 9.0e18 { return 9223372036854775807 }
+		if est >= 9.0e18 { return I64_MAX }
 		(est + 0.5) as I64
 	}
 
@@ -797,7 +819,8 @@ def Bar {
 	}
 
 	/// Renders only the visual bar track (including brackets if configured by `self.style`).
-
+	///
+	/// Allocates a temporary `LineBuffer`; use `RenderBarInto` for zero-allocation rendering.
 	pub fun RenderBar(self) -> String {
 		var out = LineBuffer.New()
 		self.RenderBarInto(var out)
@@ -866,7 +889,9 @@ def Bar {
 	}
 
 	/// Pure deterministic renderer returning the single-line progress status at `elapsedMs`.
-
+	///
+	/// Allocates a temporary `LineBuffer`; use `RenderAtInto` or `ProgressLineRenderer.RenderAtInto`
+	/// for zero-allocation rendering.
 	pub fun RenderAt(self, elapsedMs: I64) -> String {
 		var out = LineBuffer.New()
 		self.RenderAtInto(var out, elapsedMs)
@@ -888,7 +913,9 @@ def Bar {
 	}
 
 	/// Formats the carriage-return ANSI redraw sequence (`\r` + line + `\u{1B}[K`) at `elapsedMs`.
-
+	///
+	/// Allocates a temporary `LineBuffer`; use `DrawLineAtInto` or `ProgressLineRenderer.DrawLineAtInto`
+	/// for zero-allocation rendering.
 	pub fun DrawLineAt(self, elapsedMs: I64) -> String {
 		var out = LineBuffer.New()
 		self.DrawLineAtInto(var out, elapsedMs)
