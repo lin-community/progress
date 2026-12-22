@@ -24,7 +24,7 @@ Zero-dependency terminal progress bars, smooth sub-cell Unicode bars, byte throu
 
 ```toml
 [dependencies]
-"lin-community/progress" = "0.1.2"
+"lin-community/progress" = "0.1.5"
 ```
 
 ```bash
