@@ -1,7 +1,7 @@
 [package]
 name = "progress"
-version = "0.1.5"
-lin = ">=0.20.0"
+version = "0.1.6"
+lin = ">=0.21.0"
 entry = "src"
 description = "Zero-dependency terminal progress bars, smooth Unicode bars, throughput/ETA estimators, and CLI spinners for Lin."
 description_zh = "零依赖终端进度条、高精度平滑进度渲染、吞吐率/剩余时间估算与加载动画（Spinner）库。"
