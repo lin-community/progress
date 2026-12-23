@@ -374,7 +374,7 @@ fun TestLineBufferRendererReuseAndTerminalWidthCache(t: ^testing.Test) {
 	t.Equal(line3, bar.RenderAt(8000))
 	var frame = 0
 	for frame < 16 {
-		let idx = I64ToString(frame * 100000)
+		let idx = (frame * 100000).ToString()
 		bar.SetMessage("file-" + idx)
 		let l = renderer.RenderAt(bar, 8000)
 		t.Assert(l.Contains("100.0%"))
@@ -472,7 +472,7 @@ fun TestSpinnerIntoRenderersReuseBuffer(t: ^testing.Test) {
 	// Reuse the same buffer across animation frames and changing messages
 	var frame: I64 = 0
 	for frame < 16 {
-		sp.SetMessage("frame-" + I64ToString(frame))
+		sp.SetMessage("frame-" + frame.ToString())
 		buf.Clear()
 		sp.RenderAtInto(var buf, frame)
 		t.Equal(buf.Build(), sp.RenderAt(frame))
