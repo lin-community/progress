@@ -15,13 +15,6 @@
 
 ## Module `src`
 Zero-dependency terminal progress bars, smooth Unicode bars, throughput/ETA estimators, and CLI spinners for Lin.
-- `pub fun FormatDurationMs(ms: I64) -> String` — Formats a duration in milliseconds as `MM:SS` (under 1 hour) or `H:MM:SS` (1 hour and above).
-- `pub fun FormatBytes(bytes: I64) -> String` — Formats a byte count using human-readable IEC binary units (`B`, `KiB`, `MiB`, `GiB`, `TiB`, `PiB`, `EiB`).
-- `pub struct BarChars { pub leftBracket: String pub rightBracket: String pub fill: String pub head: String pub empty: String pub subBlocks: List[String] }` — Custom glyph specification for rendering a progress bar track.
-- `pub fun BarChars.New(leftBracket: String, fill: String, head: String, empty: String, rightBracket: String) -> BarChars` — Creates a custom `BarChars` glyph configuration without sub-cell partial blocks.
-- `pub fun BarChars.WithSubBlocks(leftBracket: String, fill: String, empty: String, rightBracket: String, subBlocks: List[String]) -> BarChars` — Creates a custom `BarChars` configuration with sub-cell partial glyphs (from smallest fraction to largest).
-- `pub enum BarStyle { Ascii Block Smooth Line Custom(BarChars) }` — Visual track style presets (and custom glyph override) for `Bar`.
-- `pub fun BarStyle.Chars(self) -> BarChars` — Resolves the `BarChars` glyph configuration for `self`.
 - `pub struct LineBuffer { /* private fields */ }` — Reusable byte buffer for assembling terminal output lines without intermediate string allocations.
 - `pub fun LineBuffer.New() -> LineBuffer` — Creates an empty `LineBuffer`.
 - `pub fun LineBuffer.Clear(var self)` — Clears buffered bytes while retaining capacity for subsequent frames.
@@ -55,7 +48,9 @@ Zero-dependency terminal progress bars, smooth Unicode bars, throughput/ETA esti
 - `pub fun ProgressLineRenderer.TerminalWidth(self) -> I64` — Returns the cached terminal column width, probing only once across frames.
 - `pub fun ProgressLineRenderer.WidthProbeCount(self) -> I64` — Exposes the width cache probe counter for diagnostics and tests.
 - `pub fun ProgressLineRenderer.InvalidateWidth(self)` — Invalidates the cached terminal width.
-- `pub struct Bar { pub total: I64 pub current: I64 pub width: I64 pub style: BarStyle pub prefix: String pub message: String pub showEta: Bool pub showRate: Bool pub isBytes: Bool pub finished: Bool pub startNanos: I64 }` — Custom glyph specification for rendering a progress bar track.
+- `pub fun FormatDurationMs(ms: I64) -> String` — Formats a duration in milliseconds as `MM:SS` (under 1 hour) or `H:MM:SS` (1 hour and above).
+- `pub fun FormatBytes(bytes: I64) -> String` — Formats a byte count using human-readable IEC binary units (`B`, `KiB`, `MiB`, `GiB`, `TiB`, `PiB`, `EiB`).
+- `pub struct Bar { pub total: I64 pub current: I64 pub width: I64 pub style: BarStyle pub prefix: String pub message: String pub showEta: Bool pub showRate: Bool pub isBytes: Bool pub finished: Bool pub startNanos: I64 }` — Terminal progress bar with configurable styles, throughput rate, ETA estimation, and deterministic rendering.
 - `pub fun Bar.New(total: I64) -> Bar` — Creates a progress bar tracking `total` discrete items (indeterminate if `total <= 0`).
 - `pub fun Bar.NewBytes(totalBytes: I64) -> Bar` — Creates a progress bar tracking `totalBytes` bytes, formatting counts and throughput in IEC byte units (`KiB`, `MiB/s`, etc.).
 - `pub fun Bar.SetWidth(var self, width: I64)` — Sets the inner track cell width (clamped to `1..MAX_BAR_WIDTH`).
@@ -107,4 +102,9 @@ Zero-dependency terminal progress bars, smooth Unicode bars, throughput/ETA esti
 - `pub fun Spinner.FinishLineInto(self, var out: LineBuffer, symbol: String, msg: String)` — Appends the final completion symbol and message line (`\r` + line + `\u{1B}[K\n`) into `out`.
 - `pub fun Spinner.FinishLine(self, symbol: String, msg: String) -> String` — Formats the final completion symbol and message line (`\r` + line + `\u{1B}[K\n`).
 - `pub fun Spinner.Finish(self, symbol: String, msg: String)` — Writes the final completion symbol and message line terminated by `\x1B[K\n` to stdout.
+- `pub struct BarChars { pub leftBracket: String pub rightBracket: String pub fill: String pub head: String pub empty: String pub subBlocks: List[String] }` — Custom glyph specification for rendering a progress bar track.
+- `pub fun BarChars.New(leftBracket: String, fill: String, head: String, empty: String, rightBracket: String) -> BarChars` — Creates a custom `BarChars` glyph configuration without sub-cell partial blocks.
+- `pub fun BarChars.WithSubBlocks(leftBracket: String, fill: String, empty: String, rightBracket: String, subBlocks: List[String]) -> BarChars` — Creates a custom `BarChars` configuration with sub-cell partial glyphs (from smallest fraction to largest).
+- `pub enum BarStyle { Ascii Block Smooth Line Custom(BarChars) }` — Visual track style presets (and custom glyph override) for `Bar`.
+- `pub fun BarStyle.Chars(self) -> BarChars` — Resolves the `BarChars` glyph configuration for `self`.
 

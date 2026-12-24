@@ -1,0 +1,192 @@
+// Formatting helpers, numeric bounds, and IEC unit tables for progress bars.
+
+fun AppendPad2(sb: StringBuilder, n: I64) {
+	if n < 10 {
+		sb.AppendByte(b'0')
+	}
+	sb.AppendI64(n)
+}
+
+fun Pad2(n: I64) -> String {
+	let sb = StringBuilder.New()
+	AppendPad2(sb, n)
+	sb.Build()
+}
+
+fun AppendFormatTenths(sb: StringBuilder, val: F64) {
+	if val <= 0.0 {
+		sb.Append("0.0")
+		return
+	}
+	if val >= TENTHS_MAX_VALUE {
+		sb.Append(TENTHS_MAX_TEXT)
+		return
+	}
+	let tenths = (val * 10.0 + 0.5) as I64
+	sb.AppendI64(tenths / 10)
+	sb.AppendByte(b'.')
+	sb.AppendI64(tenths % 10)
+}
+
+fun FormatTenths(val: F64) -> String {
+	let sb = StringBuilder.New()
+	AppendFormatTenths(sb, val)
+	sb.Build()
+}
+
+fun AppendRepeated(sb: StringBuilder, s: String, count: I64) {
+	if count <= 0 || s.Len() == 0 { return }
+	var i: I64 = 0
+	for i < count {
+		sb.Append(s)
+		i += 1
+	}
+}
+
+fun AppendFormatDurationMs(sb: StringBuilder, ms: I64) {
+	let totalSec = if ms <= 0 { 0 } else { ms / 1000 }
+	let hours = totalSec / 3600
+	let mins = totalSec % 3600 / 60
+	let secs = totalSec % 60
+	if hours > 0 {
+		sb.AppendI64(hours)
+		sb.AppendByte(b':')
+		AppendPad2(sb, mins)
+		sb.AppendByte(b':')
+		AppendPad2(sb, secs)
+	} else {
+		AppendPad2(sb, mins)
+		sb.AppendByte(b':')
+		AppendPad2(sb, secs)
+	}
+}
+
+const I64_MAX: I64 = 9223372036854775807
+const I64_MIN: I64 = -9223372036854775807 - 1
+const DEFAULT_TERMINAL_WIDTH: I64 = 80
+const MAX_BAR_WIDTH: I64 = 4096
+const I64_DIGIT_BUFFER_SIZE: I64 = 24
+const TENTHS_MAX_VALUE: F64 = 9.0e17
+const TENTHS_MAX_TEXT: String = "900000000000000000.0"
+const BYTE_UNIT_THRESHOLD: I64 = 1024
+const BYTES_PER_KIB: F64 = 1024.0
+const BYTE_UNIT_ROLLOVER: F64 = 1023.95
+const ETA_BOUND_MS: F64 = 9.0e18
+const IEC_UNIT_COUNT: I64 = 6
+const RATE_UNIT_COUNT: I64 = 6
+const SMOOTH_STEPS_PER_CELL: I64 = 8
+
+// WORKAROUND(lin): const List values are re-materialized on every use (see LIN_ISSUES.md #ISSUE-024),
+// so hot render paths resolve unit names via match helpers instead of a const list.
+fun ByteUnitName(idx: I64) -> String {
+	match idx {
+		0 => "KiB"
+		1 => "MiB"
+		2 => "GiB"
+		3 => "TiB"
+		4 => "PiB"
+		_ => "EiB"
+	}
+}
+
+fun RateUnitName(idx: I64) -> String {
+	match idx {
+		0 => "KiB/s"
+		1 => "MiB/s"
+		2 => "GiB/s"
+		3 => "TiB/s"
+		4 => "PiB/s"
+		_ => "EiB/s"
+	}
+}
+
+fun SmoothSubBlockAt(idx: I64) -> String {
+	match idx {
+		0 => "▏"
+		1 => "▎"
+		2 => "▍"
+		3 => "▌"
+		4 => "▋"
+		5 => "▊"
+		6 => "▉"
+		_ => "█"
+	}
+}
+
+fun AppendFormatBytes(sb: StringBuilder, bytes: I64) {
+	if bytes <= 0 {
+		sb.Append("0 B")
+		return
+	}
+	if bytes < BYTE_UNIT_THRESHOLD {
+		sb.AppendI64(bytes)
+		sb.Append(" B")
+		return
+	}
+	var v = bytes as F64 / BYTES_PER_KIB
+	var idx: I64 = 0
+	for idx + 1 < IEC_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
+		v = v / BYTES_PER_KIB
+		idx += 1
+	}
+	AppendFormatTenths(sb, v)
+	sb.AppendByte(b' ')
+	sb.Append(ByteUnitName(idx))
+}
+
+/// Formats a duration in milliseconds as `MM:SS` (under 1 hour) or `H:MM:SS` (1 hour and above).
+/// Negative durations clamp cleanly to `"00:00"`.
+pub fun FormatDurationMs(ms: I64) -> String {
+	let sb = StringBuilder.New()
+	AppendFormatDurationMs(sb, ms)
+	sb.Build()
+}
+
+/// Formats a byte count using human-readable IEC binary units (`B`, `KiB`, `MiB`, `GiB`, `TiB`, `PiB`, `EiB`).
+/// Counts below 1024 render as `<N> B`; larger values render with one decimal place (e.g. `1.5 KiB`, `32.0 MiB`).
+pub fun FormatBytes(bytes: I64) -> String {
+	let sb = StringBuilder.New()
+	AppendFormatBytes(sb, bytes)
+	sb.Build()
+}
+
+fun AppendFormatByteRate(sb: StringBuilder, bytesPerSec: F64) {
+	if bytesPerSec <= 0.0 {
+		sb.Append("0 B/s")
+		return
+	}
+	if bytesPerSec < BYTES_PER_KIB {
+		let rounded = (bytesPerSec + 0.5) as I64
+		if rounded < BYTE_UNIT_THRESHOLD {
+			sb.AppendI64(rounded)
+			sb.Append(" B/s")
+			return
+		}
+	}
+	var v = bytesPerSec / BYTES_PER_KIB
+	var idx: I64 = 0
+	for idx + 1 < RATE_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
+		v = v / BYTES_PER_KIB
+		idx += 1
+	}
+	AppendFormatTenths(sb, v)
+	sb.AppendByte(b' ')
+	sb.Append(RateUnitName(idx))
+}
+
+fun FormatByteRate(bytesPerSec: F64) -> String {
+	let sb = StringBuilder.New()
+	AppendFormatByteRate(sb, bytesPerSec)
+	sb.Build()
+}
+
+fun AppendFormatItemRate(sb: StringBuilder, itemsPerSec: F64) {
+	AppendFormatTenths(sb, itemsPerSec)
+	sb.Append("/s")
+}
+
+fun FormatItemRate(itemsPerSec: F64) -> String {
+	let sb = StringBuilder.New()
+	AppendFormatItemRate(sb, itemsPerSec)
+	sb.Build()
+}

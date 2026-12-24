@@ -1,6 +1,6 @@
 [package]
 name = "progress"
-version = "0.1.6"
+version = "0.1.7"
 lin = ">=0.21.0"
 entry = "src"
 description = "Zero-dependency terminal progress bars, smooth Unicode bars, throughput/ETA estimators, and CLI spinners for Lin."

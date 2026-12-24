@@ -1,0 +1,334 @@
+// Reusable terminal output line buffer, cached terminal width probe, and line renderer.
+
+import std.os
+import std.strings
+
+/// Reusable byte buffer for assembling terminal output lines without intermediate string allocations.
+pub struct LineBuffer {
+	bytes: List[U8]
+}
+
+def LineBuffer {
+	/// Creates an empty `LineBuffer`.
+	pub fun New() -> LineBuffer {
+		LineBuffer{ bytes: [] }
+	}
+
+	/// Clears buffered bytes while retaining capacity for subsequent frames.
+	pub fun Clear(var self) {
+		self.bytes.Clear()
+	}
+
+	/// Number of buffered UTF-8 bytes.
+	pub fun Len(self) -> I64 {
+		self.bytes.Len()
+	}
+
+	/// Appends a single raw byte.
+	pub fun AppendByte(var self, b: U8) {
+		self.bytes.Push(b)
+	}
+
+	/// Appends all UTF-8 bytes of `s`.
+	pub fun Append(var self, s: String) {
+		var i: I64 = 0
+		for i < s.Len() {
+			self.bytes.Push(s.ByteAt(i))
+			i += 1
+		}
+	}
+
+	/// Appends `s` repeated `count` times.
+	pub fun AppendRepeated(var self, s: String, count: I64) {
+		if count <= 0 || s.Len() == 0 { return }
+		var i: I64 = 0
+		for i < count {
+			self.Append(s)
+			i += 1
+		}
+	}
+
+	/// Appends a signed decimal integer without allocating an intermediate string.
+	pub fun AppendI64(var self, n: I64) {
+		if n == 0 {
+			self.bytes.Push(b'0')
+			return
+		}
+		var neg = false
+		var u: U64 = 0u64
+		if n < 0 {
+			neg = true
+			u = 0u64 - n as U64
+		} else {
+			u = n as U64
+		}
+		var tmp: Array[U8, I64_DIGIT_BUFFER_SIZE] = Array.Zero()
+		var count: I64 = 0
+		for u > 0u64 {
+			tmp.Set(count, b'0' as U8 + (u % 10u64) as U8)
+			u = u / 10u64
+			count += 1
+		}
+		if neg {
+			self.bytes.Push(b'-')
+		}
+		var i = count - 1
+		for i >= 0 {
+			self.bytes.Push(tmp[i])
+			i -= 1
+		}
+	}
+
+	/// Appends a non-negative `I64` padded to two digits.
+	pub fun AppendPad2(var self, n: I64) {
+		if n < 10 {
+			self.bytes.Push(b'0')
+		}
+		self.AppendI64(n)
+	}
+
+	/// Appends `val` formatted with one decimal place (clamped to `[0.0, 9e17]`).
+	pub fun AppendTenths(var self, val: F64) {
+		if val <= 0.0 {
+			self.Append("0.0")
+			return
+		}
+		if val >= TENTHS_MAX_VALUE {
+			self.Append(TENTHS_MAX_TEXT)
+			return
+		}
+		let tenths = (val * 10.0 + 0.5) as I64
+		self.AppendI64(tenths / 10)
+		self.AppendByte(b'.')
+		self.AppendI64(tenths % 10)
+	}
+
+	/// Appends IEC byte count `bytes` (`B`, `KiB`, `MiB`, ...).
+	pub fun AppendBytes(var self, bytes: I64) {
+		if bytes <= 0 {
+			self.Append("0 B")
+			return
+		}
+		if bytes < BYTE_UNIT_THRESHOLD {
+			self.AppendI64(bytes)
+			self.Append(" B")
+			return
+		}
+		var v = bytes as F64 / BYTES_PER_KIB
+		var idx: I64 = 0
+		for idx + 1 < IEC_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
+			v = v / BYTES_PER_KIB
+			idx += 1
+		}
+		self.AppendTenths(v)
+		self.AppendByte(b' ')
+		self.Append(ByteUnitName(idx))
+	}
+
+	/// Appends byte rate formatted with IEC units per second.
+	pub fun AppendByteRate(var self, bytesPerSec: F64) {
+		if bytesPerSec <= 0.0 {
+			self.Append("0 B/s")
+			return
+		}
+		if bytesPerSec < BYTES_PER_KIB {
+			let rounded = (bytesPerSec + 0.5) as I64
+			if rounded < BYTE_UNIT_THRESHOLD {
+				self.AppendI64(rounded)
+				self.Append(" B/s")
+				return
+			}
+		}
+		var v = bytesPerSec / BYTES_PER_KIB
+		var idx: I64 = 0
+		for idx + 1 < RATE_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
+			v = v / BYTES_PER_KIB
+			idx += 1
+		}
+		self.AppendTenths(v)
+		self.AppendByte(b' ')
+		self.Append(RateUnitName(idx))
+	}
+
+	/// Appends item rate formatted as `<tenths>/s`.
+	pub fun AppendItemRate(var self, itemsPerSec: F64) {
+		self.AppendTenths(itemsPerSec)
+		self.Append("/s")
+	}
+
+	/// Appends duration formatted as `MM:SS` or `H:MM:SS`.
+	pub fun AppendDurationMs(var self, ms: I64) {
+		let totalSec = if ms <= 0 { 0 } else { ms / 1000 }
+		let hours = totalSec / 3600
+		let mins = totalSec % 3600 / 60
+		let secs = totalSec % 60
+		if hours > 0 {
+			self.AppendI64(hours)
+			self.AppendByte(b':')
+			self.AppendPad2(mins)
+			self.AppendByte(b':')
+			self.AppendPad2(secs)
+		} else {
+			self.AppendPad2(mins)
+			self.AppendByte(b':')
+			self.AppendPad2(secs)
+		}
+	}
+
+	/// Materializes the buffered bytes as a single `String` copy without mutating the buffer.
+	pub fun Build(self) -> String {
+		String.FromBytes(self.bytes)
+	}
+}
+
+/// Cached terminal column width detector that probes `COLUMNS` only once until invalidated.
+struct TerminalWidthState {
+	cached: I64
+	valid: Bool
+	fallback: I64
+	probes: I64
+}
+
+/// Shared cached terminal width probe used by `ProgressLineRenderer` to avoid repeated environment queries.
+pub struct TerminalWidthCache {
+	state: ^TerminalWidthState
+}
+
+fun ParsePositiveI64(raw: String) -> I64 {
+	let t = raw.Trim()
+	if t.Len() == 0 { return 0 }
+	var v: I64 = 0
+	var i: I64 = 0
+	for i < t.Len() {
+		let b = t.ByteAt(i)
+		if b < b'0' || b > b'9' { return 0 }
+		let d = (b - b'0') as I64
+		if v > (I64_MAX - d) / 10 { return 0 }
+		v = v * 10 + d
+		i += 1
+	}
+	v
+}
+
+def TerminalWidthCache {
+	/// Creates a width cache with `fallback` columns used when `COLUMNS` is unset or invalid.
+	pub fun New(fallback: I64) -> TerminalWidthCache {
+		let fb = if fallback < 1 { DEFAULT_TERMINAL_WIDTH } else { fallback }
+		TerminalWidthCache{
+			state: box TerminalWidthState{
+				cached: fb
+				valid: false
+				fallback: fb
+				probes: 0
+			}
+		}
+	}
+
+	/// Returns the cached terminal width, probing `COLUMNS` at most once until `Invalidate()`.
+	pub fun Width(self) -> I64 {
+		if !self.state.valid {
+			self.state.probes += 1
+			let envW = ParsePositiveI64(os.Env("COLUMNS"))
+			self.state.cached = if envW >= 1 { envW } else { self.state.fallback }
+			self.state.valid = true
+		}
+		self.state.cached
+	}
+
+	/// Number of times `COLUMNS` has been probed.
+	pub fun ProbeCount(self) -> I64 {
+		self.state.probes
+	}
+
+	/// Invalidates the cached width so the next `Width()` re-probes `COLUMNS`.
+	pub fun Invalidate(self) {
+		self.state.valid = false
+	}
+
+	/// Returns the fallback width configured at creation.
+	pub fun Fallback(self) -> I64 {
+		self.state.fallback
+	}
+}
+
+/// Reusable progress-line renderer with an internal byte buffer and cached terminal width.
+pub struct ProgressLineRenderer {
+	buf: LineBuffer
+	widths: TerminalWidthCache
+}
+
+def ProgressLineRenderer {
+	/// Creates a renderer with fallback terminal width `DEFAULT_TERMINAL_WIDTH` (80 columns).
+	pub fun New() -> ProgressLineRenderer {
+		ProgressLineRenderer{
+			buf: LineBuffer.New()
+			widths: TerminalWidthCache.New(DEFAULT_TERMINAL_WIDTH)
+		}
+	}
+
+	/// Creates a renderer with an explicit fallback terminal column width.
+	pub fun WithWidth(fallbackWidth: I64) -> ProgressLineRenderer {
+		ProgressLineRenderer{ buf: LineBuffer.New(); widths: TerminalWidthCache.New(fallbackWidth) }
+	}
+
+	/// Appends the rendered progress line for `bar` at `elapsedMs` into `out` without clearing it.
+	///
+	/// Zero-allocation alternative to `RenderAt` for callers that own a reusable `LineBuffer`.
+	pub fun RenderAtInto(var self, var out: LineBuffer, bar: Bar, elapsedMs: I64) {
+		_ = self
+		bar.RenderAtInto(var out, elapsedMs)
+	}
+
+	/// Renders `bar` at `elapsedMs`, reusing the internal buffer and returning the line string.
+	///
+	/// For allocation-free rendering into a caller-owned buffer, use `RenderAtInto`.
+	pub fun RenderAt(var self, bar: Bar, elapsedMs: I64) -> String {
+		self.buf.Clear()
+		self.RenderAtInto(var self.buf, bar, elapsedMs)
+		self.buf.Build()
+	}
+
+	/// Renders `bar` using the live elapsed clock into the reused buffer.
+	pub fun Render(var self, bar: Bar) -> String {
+		self.RenderAt(bar, bar.ElapsedMs())
+	}
+
+	/// Appends `bar` rendered using the live elapsed clock into `out` without clearing it.
+	///
+	/// Zero-allocation alternative to `Render` for callers that own a reusable `LineBuffer`.
+	pub fun RenderInto(var self, var out: LineBuffer, bar: Bar) {
+		self.RenderAtInto(var out, bar, bar.ElapsedMs())
+	}
+
+	/// Appends the carriage-return ANSI redraw line for `bar` into `out` without clearing it.
+	///
+	/// Zero-allocation alternative to `DrawLineAt` for callers that own a reusable `LineBuffer`.
+	pub fun DrawLineAtInto(var self, var out: LineBuffer, bar: Bar, elapsedMs: I64) {
+		_ = self
+		bar.DrawLineAtInto(var out, elapsedMs)
+	}
+
+	/// Renders the carriage-return ANSI redraw line for `bar` into the reused buffer.
+	///
+	/// For allocation-free rendering into a caller-owned buffer, use `DrawLineAtInto`.
+	pub fun DrawLineAt(var self, bar: Bar, elapsedMs: I64) -> String {
+		self.buf.Clear()
+		self.DrawLineAtInto(var self.buf, bar, elapsedMs)
+		self.buf.Build()
+	}
+
+	/// Returns the cached terminal column width, probing only once across frames.
+	pub fun TerminalWidth(self) -> I64 {
+		self.widths.Width()
+	}
+
+	/// Exposes the width cache probe counter for diagnostics and tests.
+	pub fun WidthProbeCount(self) -> I64 {
+		self.widths.ProbeCount()
+	}
+
+	/// Invalidates the cached terminal width.
+	pub fun InvalidateWidth(self) {
+		self.widths.Invalidate()
+	}
+}

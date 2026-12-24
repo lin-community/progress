@@ -1,0 +1,207 @@
+// Animated CLI spinner presets and rendering helpers.
+
+/// Built-in CLI spinner animation presets.
+pub enum SpinnerKind {
+	Dots
+	Line
+	Arc
+	Arrow
+	Bounce
+}
+
+def SpinnerKind {
+	/// Returns the animation frame sequence for `self`.
+	pub fun Frames(self) -> List[String] {
+		match self {
+			.Dots => ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+			.Line => ["-", "\\", "|", "/"]
+			.Arc => ["◜", "◠", "◝", "◞", "◡", "◟"]
+			.Arrow => ["←", "↖", "↑", "↗", "→", "↘", "↓", "↙"]
+			.Bounce => ["⠁", "⠂", "⠄", "⠂"]
+		}
+	}
+}
+
+/// Animated CLI spinner supporting preset kinds and custom frame sequences.
+pub struct Spinner {
+	pub frames: List[String]
+	pub step: I64 = 0
+	pub message: String = ""
+	pub prefix: String = ""
+}
+
+def Spinner {
+	/// Creates a spinner initialized at step `0` using a `SpinnerKind` preset.
+	pub fun New(kind: SpinnerKind) -> Spinner {
+		Spinner{
+			frames: kind.Frames()
+			step: 0
+			message: ""
+			prefix: ""
+		}
+	}
+
+	/// Creates a spinner initialized with a `SpinnerKind` preset and initial `msg`.
+
+	pub fun WithMessage(kind: SpinnerKind, msg: String) -> Spinner {
+		Spinner{
+			frames: kind.Frames()
+			step: 0
+			message: msg
+			prefix: ""
+		}
+	}
+
+	/// Creates a spinner with custom animation `frames` (defensively copied).
+
+	pub fun Custom(frames: List[String]) -> Spinner {
+		let copied: List[String] = []
+		for f in frames {
+			copied.Push(f)
+		}
+		Spinner{
+			frames: copied
+			step: 0
+			message: ""
+			prefix: ""
+		}
+	}
+
+	/// Advances the spinner by one frame step.
+
+	pub fun Tick(var self) {
+		self.step += 1
+	}
+
+	/// Sets the message displayed next to the active spinner frame.
+
+	pub fun SetMessage(var self, msg: String) {
+		self.message = msg
+	}
+
+	/// Sets an optional prefix displayed before the active spinner frame.
+
+	pub fun SetPrefix(var self, prefix: String) {
+		self.prefix = prefix
+	}
+
+	/// Returns the spinner glyph at `step` (wrapping cyclically, and handling negative steps or empty frames safely).
+
+	pub fun FrameAt(self, step: I64) -> String {
+		let n = self.frames.Len()
+		if n == 0 { return "" }
+		var idx = step % n
+		if idx < 0 {
+			idx += n
+		}
+		self.frames[idx]
+	}
+
+	/// Appends the spinner line at `step` (`[prefix ]<frame>[ <message>]`) into `out`.
+
+	pub fun RenderAtInto(self, var out: LineBuffer, step: I64) {
+		let frame = self.FrameAt(step)
+		self.FinishSymbolInto(var out, frame, self.message)
+	}
+
+	/// Renders the spinner line at `step` (`[prefix ]<frame>[ <message>]`).
+
+	pub fun RenderAt(self, step: I64) -> String {
+		var out = LineBuffer.New()
+		self.RenderAtInto(var out, step)
+		out.Build()
+	}
+
+	/// Renders the spinner line at the current `self.step`.
+
+	pub fun Render(self) -> String {
+		self.RenderAt(self.step)
+	}
+
+	/// Appends the spinner line at the current `self.step` into `out`.
+
+	pub fun RenderInto(self, var out: LineBuffer) {
+		self.RenderAtInto(var out, self.step)
+	}
+
+	/// Appends a completion status line replacing the spinner glyph with `symbol` and `msg` (e.g. `✓ Done`) into `out`.
+
+	pub fun FinishSymbolInto(self, var out: LineBuffer, symbol: String, msg: String) {
+		var wrote = false
+		if self.prefix != "" {
+			out.Append(self.prefix)
+			wrote = true
+		}
+		if symbol != "" {
+			if wrote {
+				out.AppendByte(b' ')
+			}
+			out.Append(symbol)
+			wrote = true
+		}
+		if msg != "" {
+			if wrote {
+				out.AppendByte(b' ')
+			}
+			out.Append(msg)
+		}
+	}
+
+	/// Formats a terminal completion status line replacing the spinner glyph with `symbol` and `msg` (e.g. `✓ Done`).
+
+	pub fun FinishSymbol(self, symbol: String, msg: String) -> String {
+		var out = LineBuffer.New()
+		self.FinishSymbolInto(var out, symbol, msg)
+		out.Build()
+	}
+
+	/// Appends the carriage-return ANSI redraw sequence (`\r` + spinner line + `\u{1B}[K`) into `out` at `step`.
+
+	pub fun DrawLineAtInto(self, var out: LineBuffer, step: I64) {
+		out.AppendByte(b'\r')
+		self.RenderAtInto(var out, step)
+		out.Append("\x1B[K")
+	}
+
+	/// Formats the carriage-return ANSI redraw sequence (`\r` + spinner line + `\u{1B}[K`) at `step`.
+
+	pub fun DrawLineAt(self, step: I64) -> String {
+		var out = LineBuffer.New()
+		self.DrawLineAtInto(var out, step)
+		out.Build()
+	}
+
+	/// Appends the live spinner redraw sequence at the current `self.step` into `out`.
+
+	pub fun DrawLineInto(self, var out: LineBuffer) {
+		self.DrawLineAtInto(var out, self.step)
+	}
+
+	/// Writes `\r`, the current spinner line, and ANSI clear-to-EOL (`\u{1B}[K`) to stdout.
+
+	pub fun Draw(self) {
+		Print(self.DrawLineAt(self.step))
+	}
+
+	/// Appends the final completion symbol and message line (`\r` + line + `\u{1B}[K\n`) into `out`.
+
+	pub fun FinishLineInto(self, var out: LineBuffer, symbol: String, msg: String) {
+		out.AppendByte(b'\r')
+		self.FinishSymbolInto(var out, symbol, msg)
+		out.Append("\x1B[K\n")
+	}
+
+	/// Formats the final completion symbol and message line (`\r` + line + `\u{1B}[K\n`).
+
+	pub fun FinishLine(self, symbol: String, msg: String) -> String {
+		var out = LineBuffer.New()
+		self.FinishLineInto(var out, symbol, msg)
+		out.Build()
+	}
+
+	/// Writes the final completion symbol and message line terminated by `\x1B[K\n` to stdout.
+
+	pub fun Finish(self, symbol: String, msg: String) {
+		Print(self.FinishLine(symbol, msg))
+	}
+}

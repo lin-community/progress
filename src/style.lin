@@ -1,0 +1,177 @@
+// Visual track style presets, custom glyph definitions, and cell rendering helpers.
+
+/// Custom glyph specification for rendering a progress bar track.
+pub struct BarChars {
+	pub leftBracket: String = "["
+	pub rightBracket: String = "]"
+	pub fill: String = "="
+	pub head: String = ">"
+	pub empty: String = " "
+	pub subBlocks: List[String] = []
+}
+
+def BarChars {
+	/// Creates a custom `BarChars` glyph configuration without sub-cell partial blocks.
+	pub fun New(leftBracket: String, fill: String, head: String, empty: String, rightBracket: String) -> BarChars {
+		BarChars{
+			leftBracket: leftBracket
+			rightBracket: rightBracket
+			fill: fill
+			head: head
+			empty: empty
+			subBlocks: []
+		}
+	}
+
+	/// Creates a custom `BarChars` configuration with sub-cell partial glyphs (from smallest fraction to largest).
+
+	pub fun WithSubBlocks(leftBracket: String, fill: String, empty: String, rightBracket: String, subBlocks: List[String]) -> BarChars {
+		let copied: List[String] = []
+		for g in subBlocks {
+			copied.Push(g)
+		}
+		BarChars{
+			leftBracket: leftBracket
+			rightBracket: rightBracket
+			fill: fill
+			head: ""
+			empty: empty
+			subBlocks: copied
+		}
+	}
+}
+
+/// Visual track style presets (and custom glyph override) for `Bar`.
+pub enum BarStyle {
+	Ascii
+	Block
+	Smooth
+	Line
+	Custom(BarChars)
+}
+
+def BarStyle {
+	/// Resolves the `BarChars` glyph configuration for `self`.
+	pub fun Chars(self) -> BarChars {
+		match self {
+			.Ascii => BarChars{
+				leftBracket: "["
+				rightBracket: "]"
+				fill: "="
+				head: ">"
+				empty: " "
+				subBlocks: []
+			}
+			.Block => BarChars{
+				leftBracket: ""
+				rightBracket: ""
+				fill: "█"
+				head: ""
+				empty: "░"
+				subBlocks: []
+			}
+			.Smooth => BarChars{
+				leftBracket: "["
+				rightBracket: "]"
+				fill: "█"
+				head: ""
+				empty: " "
+				subBlocks: ["▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"]
+			}
+			.Line => BarChars{
+				leftBracket: ""
+				rightBracket: ""
+				fill: "━"
+				head: ""
+				empty: "─"
+				subBlocks: []
+			}
+			.Custom(chars) => chars
+		}
+	}
+}
+
+struct BarRenderGlyphs {
+	leftBracket: String
+	rightBracket: String
+	fill: String
+	head: String
+	empty: String
+	smooth: Bool
+	subBlocks: ?List[String]
+}
+
+fun ResolveRenderGlyphs(style: BarStyle) -> BarRenderGlyphs {
+	match style {
+		.Ascii => BarRenderGlyphs{
+			leftBracket: "["
+			rightBracket: "]"
+			fill: "="
+			head: ">"
+			empty: " "
+			smooth: false
+			subBlocks: .None
+		}
+		.Block => BarRenderGlyphs{
+			leftBracket: ""
+			rightBracket: ""
+			fill: "█"
+			head: ""
+			empty: "░"
+			smooth: false
+			subBlocks: .None
+		}
+		.Smooth => BarRenderGlyphs{
+			leftBracket: "["
+			rightBracket: "]"
+			fill: "█"
+			head: ""
+			empty: " "
+			smooth: true
+			subBlocks: .None
+		}
+		.Line => BarRenderGlyphs{
+			leftBracket: ""
+			rightBracket: ""
+			fill: "━"
+			head: ""
+			empty: "─"
+			smooth: false
+			subBlocks: .None
+		}
+		.Custom(chars) => BarRenderGlyphs{
+			leftBracket: chars.leftBracket
+			rightBracket: chars.rightBracket
+			fill: chars.fill
+			head: chars.head
+			empty: chars.empty
+			smooth: false
+			subBlocks: .Some(chars.subBlocks)
+		}
+	}
+}
+
+fun AppendBarHeadCells(var out: LineBuffer, ratio: F64, w: I64, fill: String, head: String, empty: String) {
+	var filled: I64 = 0
+	if ratio >= 1.0 {
+		filled = w
+	} else if ratio > 0.0 {
+		filled = (ratio * w as F64 + 1.0e-9) as I64
+		if filled < 0 {
+			filled = 0
+		}
+		if filled > w {
+			filled = w
+		}
+	}
+	if head != "" && filled > 0 && filled < w {
+		out.AppendRepeated(fill, filled - 1)
+		out.Append(head)
+		out.AppendRepeated(empty, w - filled)
+	} else {
+		out.AppendRepeated(fill, filled)
+		out.AppendRepeated(empty, w - filled)
+	}
+}
+
+// --- Reusable Output Buffer & Terminal Width Cache ---
