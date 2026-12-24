@@ -1,0 +1,110 @@
+# Lin Programming Language — LLM Reference (lin 0.21.0)
+
+> Auto-generated directly from the compiler's embedded prelude SSOT and source ASTs (`lin doc --format llms`).
+
+## Syntax & Anti-Hallucination Quick Reference
+- **Declarations**: `fun Name(a: I64, b: String) -> I64 { ... }`, `let x = 1` (immutable), `var y = 2` (mutable), `const N = 10`. Visibility: `pub`, `internal`, or private by default. No `fn`, `mut`, `:=`, or mandatory semicolons.
+- **Methods & Traits**: `def Point { pub fun Len(self) -> F64 { ... }; pub fun Move(var self, dx: F64) { ... } }` and `def Point: ToString { ... }` (use `def`, NOT `impl`).
+- **Types & Generics**: `I8/I16/I32/I64/I128/ISize`, `U8/U16/U32/U64/U128/USize`, `F16/F32/F64`, `Bool`, `Char`, `String`, `Unit` (`F16`/`I128`/`U128` are non-FFI-safe across `@Extern`/`@Export`). Generics use brackets: `List[T]`, `Map[K, V]`, `Set[T]`, `?T` (`Option[T]`), `T ! E` (`Result[T, E]`), `^T` (heap ref), `*T` (unsafe raw ptr).
+- **Literals & Strings**: list `[1, 2]`, map `["k": 1]`, empty map `[:]`, struct `Point{ x: 1; y: 2 }` (separate inline fields with `;` or newlines, NOT `,`), byte literal `b'a'`, string interpolation `"hi ${name}"`, multiline indent-stripped `"""..."""` (content begins on next line), and raw strings `#"no "escape""#` / `#"""..."""#`.
+- **Control Flow**: `if cond { ... } else { ... }`, `if let .Some(v) = opt { ... }`, `for x in xs { ... }`, `for cond { ... }` (NO `while` keyword), `match v { .Ok(x) => x; .Err(e) => ... }`, `defer { ... }`.
+- **Error Handling**: `Result[T, E]` is written `T ! E` with `.Ok(v)` / `.Err(e)`. Propagate errors with prefix `try expr` (NOT postfix `?`). Coalesce `?T` with `opt ?? fallback`.
+- **Concurrency**: `let tk = spawn { ... }; tk.Join()`, `Channel[T].New(cap)` (`ch <- v`, `<-ch`), `Mutex[T].New(init)` (`.With[R]((st) => ...)` / `.Get()` / `.Set(v)`).
+- **Attributes & Testing**: `@Test fun TestFoo(t: ^testing.Test)`, `@Bench fun BenchFoo(b: ^testing.Bench)`, `@Derive(.Ord, .ToString)`, `@When(BuildTarget.OS == .Windows)`, `@file:When(...)`, `@Embed("file")`, `@Extern("sym", abi: "c")`.
+- **Machine-Readable CLI**: `lin check --format json`, `lin build --format json`, `lin test --format json`, `lin inspect --format json`, `lin targets --format json`, `lin doc --format llms`, `lin mcp`.
+
+## Module `src`
+Zero-dependency terminal progress bars, smooth Unicode bars, throughput/ETA estimators, and CLI spinners for Lin.
+- `pub fun FormatDurationMs(ms: I64) -> String` — Formats a duration in milliseconds as `MM:SS` (under 1 hour) or `H:MM:SS` (1 hour and above).
+- `pub fun FormatBytes(bytes: I64) -> String` — Formats a byte count using human-readable IEC binary units (`B`, `KiB`, `MiB`, `GiB`, `TiB`, `PiB`, `EiB`).
+- `pub struct BarChars { pub leftBracket: String pub rightBracket: String pub fill: String pub head: String pub empty: String pub subBlocks: List[String] }` — Custom glyph specification for rendering a progress bar track.
+- `pub fun BarChars.New(leftBracket: String, fill: String, head: String, empty: String, rightBracket: String) -> BarChars` — Creates a custom `BarChars` glyph configuration without sub-cell partial blocks.
+- `pub fun BarChars.WithSubBlocks(leftBracket: String, fill: String, empty: String, rightBracket: String, subBlocks: List[String]) -> BarChars` — Creates a custom `BarChars` configuration with sub-cell partial glyphs (from smallest fraction to largest).
+- `pub enum BarStyle { Ascii Block Smooth Line Custom(BarChars) }` — Visual track style presets (and custom glyph override) for `Bar`.
+- `pub fun BarStyle.Chars(self) -> BarChars` — Resolves the `BarChars` glyph configuration for `self`.
+- `pub struct LineBuffer { /* private fields */ }` — Reusable byte buffer for assembling terminal output lines without intermediate string allocations.
+- `pub fun LineBuffer.New() -> LineBuffer` — Creates an empty `LineBuffer`.
+- `pub fun LineBuffer.Clear(var self)` — Clears buffered bytes while retaining capacity for subsequent frames.
+- `pub fun LineBuffer.Len(self) -> I64` — Number of buffered UTF-8 bytes.
+- `pub fun LineBuffer.AppendByte(var self, b: U8)` — Appends a single raw byte.
+- `pub fun LineBuffer.Append(var self, s: String)` — Appends all UTF-8 bytes of `s`.
+- `pub fun LineBuffer.AppendRepeated(var self, s: String, count: I64)` — Appends `s` repeated `count` times.
+- `pub fun LineBuffer.AppendI64(var self, n: I64)` — Appends a signed decimal integer without allocating an intermediate string.
+- `pub fun LineBuffer.AppendPad2(var self, n: I64)` — Appends a non-negative `I64` padded to two digits.
+- `pub fun LineBuffer.AppendTenths(var self, val: F64)` — Appends `val` formatted with one decimal place (clamped to `[0.0, 9e17]`).
+- `pub fun LineBuffer.AppendBytes(var self, bytes: I64)` — Appends IEC byte count `bytes` (`B`, `KiB`, `MiB`, ...).
+- `pub fun LineBuffer.AppendByteRate(var self, bytesPerSec: F64)` — Appends byte rate formatted with IEC units per second.
+- `pub fun LineBuffer.AppendItemRate(var self, itemsPerSec: F64)` — Appends item rate formatted as `<tenths>/s`.
+- `pub fun LineBuffer.AppendDurationMs(var self, ms: I64)` — Appends duration formatted as `MM:SS` or `H:MM:SS`.
+- `pub fun LineBuffer.Build(self) -> String` — Materializes the buffered bytes as a single `String` copy without mutating the buffer.
+- `pub struct TerminalWidthCache { /* private fields */ }` — Shared cached terminal width probe used by `ProgressLineRenderer` to avoid repeated environment queries.
+- `pub fun TerminalWidthCache.New(fallback: I64) -> TerminalWidthCache` — Creates a width cache with `fallback` columns used when `COLUMNS` is unset or invalid.
+- `pub fun TerminalWidthCache.Width(self) -> I64` — Returns the cached terminal width, probing `COLUMNS` at most once until `Invalidate()`.
+- `pub fun TerminalWidthCache.ProbeCount(self) -> I64` — Number of times `COLUMNS` has been probed.
+- `pub fun TerminalWidthCache.Invalidate(self)` — Invalidates the cached width so the next `Width()` re-probes `COLUMNS`.
+- `pub fun TerminalWidthCache.Fallback(self) -> I64` — Returns the fallback width configured at creation.
+- `pub struct ProgressLineRenderer { /* private fields */ }` — Reusable progress-line renderer with an internal byte buffer and cached terminal width.
+- `pub fun ProgressLineRenderer.New() -> ProgressLineRenderer` — Creates a renderer with fallback terminal width `DEFAULT_TERMINAL_WIDTH` (80 columns).
+- `pub fun ProgressLineRenderer.WithWidth(fallbackWidth: I64) -> ProgressLineRenderer` — Creates a renderer with an explicit fallback terminal column width.
+- `pub fun ProgressLineRenderer.RenderAtInto(var self, var out: LineBuffer, bar: Bar, elapsedMs: I64)` — Appends the rendered progress line for `bar` at `elapsedMs` into `out` without clearing it.
+- `pub fun ProgressLineRenderer.RenderAt(var self, bar: Bar, elapsedMs: I64) -> String` — Renders `bar` at `elapsedMs`, reusing the internal buffer and returning the line string.
+- `pub fun ProgressLineRenderer.Render(var self, bar: Bar) -> String` — Renders `bar` using the live elapsed clock into the reused buffer.
+- `pub fun ProgressLineRenderer.RenderInto(var self, var out: LineBuffer, bar: Bar)` — Appends `bar` rendered using the live elapsed clock into `out` without clearing it.
+- `pub fun ProgressLineRenderer.DrawLineAtInto(var self, var out: LineBuffer, bar: Bar, elapsedMs: I64)` — Appends the carriage-return ANSI redraw line for `bar` into `out` without clearing it.
+- `pub fun ProgressLineRenderer.DrawLineAt(var self, bar: Bar, elapsedMs: I64) -> String` — Renders the carriage-return ANSI redraw line for `bar` into the reused buffer.
+- `pub fun ProgressLineRenderer.TerminalWidth(self) -> I64` — Returns the cached terminal column width, probing only once across frames.
+- `pub fun ProgressLineRenderer.WidthProbeCount(self) -> I64` — Exposes the width cache probe counter for diagnostics and tests.
+- `pub fun ProgressLineRenderer.InvalidateWidth(self)` — Invalidates the cached terminal width.
+- `pub struct Bar { pub total: I64 pub current: I64 pub width: I64 pub style: BarStyle pub prefix: String pub message: String pub showEta: Bool pub showRate: Bool pub isBytes: Bool pub finished: Bool pub startNanos: I64 }` — Custom glyph specification for rendering a progress bar track.
+- `pub fun Bar.New(total: I64) -> Bar` — Creates a progress bar tracking `total` discrete items (indeterminate if `total <= 0`).
+- `pub fun Bar.NewBytes(totalBytes: I64) -> Bar` — Creates a progress bar tracking `totalBytes` bytes, formatting counts and throughput in IEC byte units (`KiB`, `MiB/s`, etc.).
+- `pub fun Bar.SetWidth(var self, width: I64)` — Sets the inner track cell width (clamped to `1..MAX_BAR_WIDTH`).
+- `pub fun Bar.SetStyle(var self, style: BarStyle)` — Sets the visual track style preset or custom `BarChars`.
+- `pub fun Bar.SetPrefix(var self, prefix: String)` — Sets the leading prefix label rendered before the bar.
+- `pub fun Bar.SetMessage(var self, msg: String)` — Sets the trailing status message rendered after statistics.
+- `pub fun Bar.SetShowEta(var self, show: Bool)` — Enables or disables remaining time (`ETA`) display.
+- `pub fun Bar.SetShowRate(var self, show: Bool)` — Enables or disables throughput rate display.
+- `pub fun Bar.Set(var self, current: I64)` — Sets the current progress position, clamping to `0..=total` when `total > 0` or `>= 0` when indeterminate (`total <= 0`).
+- `pub fun Bar.Add(var self, delta: I64)` — Advances (or rewinds) progress by `delta`, clamping safely without integer overflow.
+- `pub fun Bar.Inc(var self)` — Increments progress by `1`.
+- `pub fun Bar.Ratio(self) -> F64` — Returns completion ratio in `0.0..=1.0` (returns `0.0` safely when `total <= 0`).
+- `pub fun Bar.Percent(self) -> F64` — Returns completion percentage in `0.0..=100.0` (returns `0.0` safely when `total <= 0`).
+- `pub fun Bar.RatePerSec(self, elapsedMs: I64) -> F64` — Computes throughput in items (or bytes) per second at `elapsedMs` milliseconds.
+- `pub fun Bar.EtaMs(self, elapsedMs: I64) -> I64` — Estimates remaining duration in milliseconds given `elapsedMs` elapsed milliseconds.
+- `pub fun Bar.ElapsedMs(self) -> I64` — Returns monotonic elapsed milliseconds since this `Bar` was created.
+- `pub fun Bar.RenderBarInto(self, var out: LineBuffer)` — Appends only the visual bar track (including brackets if configured by `self.style`) into `out`.
+- `pub fun Bar.RenderBar(self) -> String` — Renders only the visual bar track (including brackets if configured by `self.style`).
+- `pub fun Bar.RenderAtInto(self, var out: LineBuffer, elapsedMs: I64)` — Appends the single-line progress status at `elapsedMs` into an existing `LineBuffer` for buffer reuse.
+- `pub fun Bar.RenderAt(self, elapsedMs: I64) -> String` — Pure deterministic renderer returning the single-line progress status at `elapsedMs`.
+- `pub fun Bar.Render(self) -> String` — Renders the progress bar using the live monotonic elapsed clock.
+- `pub fun Bar.RenderInto(self, var out: LineBuffer)` — Appends the live progress status at the current monotonic elapsed clock into `out`.
+- `pub fun Bar.DrawLineAtInto(self, var out: LineBuffer, elapsedMs: I64)` — Appends the carriage-return ANSI redraw sequence (`\r` + line + `\u{1B}[K`) into `out` at `elapsedMs`.
+- `pub fun Bar.DrawLineAt(self, elapsedMs: I64) -> String` — Formats the carriage-return ANSI redraw sequence (`\r` + line + `\u{1B}[K`) at `elapsedMs`.
+- `pub fun Bar.Draw(self)` — Writes `\r`, the rendered progress line, and ANSI clear-to-EOL (`\u{1B}[K`) to stdout.
+- `pub fun Bar.FinishAtInto(var self, var out: LineBuffer, elapsedMs: I64, doneMsg: String)` — Marks the progress bar complete (`current = total` when `total > 0`), updates `message` if `doneMsg != ""`,
+- `pub fun Bar.FinishAt(var self, elapsedMs: I64, doneMsg: String) -> String` — Marks the progress bar complete and returns the final carriage-return ANSI line terminated by `\x1B[K\n` at `elapsedMs`.
+- `pub fun Bar.Finish(var self, doneMsg: String)` — Marks the progress bar complete (`current = total` when `total > 0`), updates `message` if `doneMsg != ""`,
+- `pub enum SpinnerKind { Dots Line Arc Arrow Bounce }` — Built-in CLI spinner animation presets.
+- `pub fun SpinnerKind.Frames(self) -> List[String]` — Returns the animation frame sequence for `self`.
+- `pub struct Spinner { pub frames: List[String] pub step: I64 pub message: String pub prefix: String }` — Animated CLI spinner supporting preset kinds and custom frame sequences.
+- `pub fun Spinner.New(kind: SpinnerKind) -> Spinner` — Creates a spinner initialized at step `0` using a `SpinnerKind` preset.
+- `pub fun Spinner.WithMessage(kind: SpinnerKind, msg: String) -> Spinner` — Creates a spinner initialized with a `SpinnerKind` preset and initial `msg`.
+- `pub fun Spinner.Custom(frames: List[String]) -> Spinner` — Creates a spinner with custom animation `frames` (defensively copied).
+- `pub fun Spinner.Tick(var self)` — Advances the spinner by one frame step.
+- `pub fun Spinner.SetMessage(var self, msg: String)` — Sets the message displayed next to the active spinner frame.
+- `pub fun Spinner.SetPrefix(var self, prefix: String)` — Sets an optional prefix displayed before the active spinner frame.
+- `pub fun Spinner.FrameAt(self, step: I64) -> String` — Returns the spinner glyph at `step` (wrapping cyclically, and handling negative steps or empty frames safely).
+- `pub fun Spinner.RenderAtInto(self, var out: LineBuffer, step: I64)` — Appends the spinner line at `step` (`[prefix ]<frame>[ <message>]`) into `out`.
+- `pub fun Spinner.RenderAt(self, step: I64) -> String` — Renders the spinner line at `step` (`[prefix ]<frame>[ <message>]`).
+- `pub fun Spinner.Render(self) -> String` — Renders the spinner line at the current `self.step`.
+- `pub fun Spinner.RenderInto(self, var out: LineBuffer)` — Appends the spinner line at the current `self.step` into `out`.
+- `pub fun Spinner.FinishSymbolInto(self, var out: LineBuffer, symbol: String, msg: String)` — Appends a completion status line replacing the spinner glyph with `symbol` and `msg` (e.g. `✓ Done`) into `out`.
+- `pub fun Spinner.FinishSymbol(self, symbol: String, msg: String) -> String` — Formats a terminal completion status line replacing the spinner glyph with `symbol` and `msg` (e.g. `✓ Done`).
+- `pub fun Spinner.DrawLineAtInto(self, var out: LineBuffer, step: I64)` — Appends the carriage-return ANSI redraw sequence (`\r` + spinner line + `\u{1B}[K`) into `out` at `step`.
+- `pub fun Spinner.DrawLineAt(self, step: I64) -> String` — Formats the carriage-return ANSI redraw sequence (`\r` + spinner line + `\u{1B}[K`) at `step`.
+- `pub fun Spinner.DrawLineInto(self, var out: LineBuffer)` — Appends the live spinner redraw sequence at the current `self.step` into `out`.
+- `pub fun Spinner.Draw(self)` — Writes `\r`, the current spinner line, and ANSI clear-to-EOL (`\u{1B}[K`) to stdout.
+- `pub fun Spinner.FinishLineInto(self, var out: LineBuffer, symbol: String, msg: String)` — Appends the final completion symbol and message line (`\r` + line + `\u{1B}[K\n`) into `out`.
+- `pub fun Spinner.FinishLine(self, symbol: String, msg: String) -> String` — Formats the final completion symbol and message line (`\r` + line + `\u{1B}[K\n`).
+- `pub fun Spinner.Finish(self, symbol: String, msg: String)` — Writes the final completion symbol and message line terminated by `\x1B[K\n` to stdout.
+
