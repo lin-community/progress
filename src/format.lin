@@ -80,6 +80,7 @@ const SMOOTH_STEPS_PER_CELL: I64 = 8
 
 // WORKAROUND(lin): const List values are re-materialized on every use (see LIN_ISSUES.md #ISSUE-024),
 // so hot render paths resolve unit names via match helpers instead of a const list.
+@NoGC
 fun ByteUnitName(idx: I64) -> String {
 	match idx {
 		0 => "KiB"
@@ -91,6 +92,7 @@ fun ByteUnitName(idx: I64) -> String {
 	}
 }
 
+@NoGC
 fun RateUnitName(idx: I64) -> String {
 	match idx {
 		0 => "KiB/s"
@@ -102,6 +104,7 @@ fun RateUnitName(idx: I64) -> String {
 	}
 }
 
+@NoGC
 fun SmoothSubBlockAt(idx: I64) -> String {
 	match idx {
 		0 => "▏"

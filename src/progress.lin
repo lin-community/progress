@@ -55,6 +55,7 @@ def Bar {
 
 	/// Sets the inner track cell width (clamped to `1..MAX_BAR_WIDTH`).
 
+	@NoGC
 	pub fun SetWidth(var self, width: I64) {
 		self.width = if width < 1 {
 			1
@@ -97,6 +98,7 @@ def Bar {
 
 	/// Sets the current progress position, clamping to `0..=total` when `total > 0` or `>= 0` when indeterminate (`total <= 0`).
 
+	@NoGC
 	pub fun Set(var self, current: I64) {
 		if current <= 0 {
 			self.current = 0
@@ -111,6 +113,7 @@ def Bar {
 
 	/// Advances (or rewinds) progress by `delta`, clamping safely without integer overflow.
 
+	@NoGC
 	pub fun Add(var self, delta: I64) {
 		if self.current < 0 {
 			self.current = 0
@@ -146,12 +149,14 @@ def Bar {
 
 	/// Increments progress by `1`.
 
+	@NoGC
 	pub fun Inc(var self) {
 		self.Add(1)
 	}
 
 	/// Returns completion ratio in `0.0..=1.0` (returns `0.0` safely when `total <= 0`).
 
+	@NoGC
 	pub fun Ratio(self) -> F64 {
 		if self.total <= 0 || self.current <= 0 {
 			return 0.0
@@ -164,12 +169,14 @@ def Bar {
 
 	/// Returns completion percentage in `0.0..=100.0` (returns `0.0` safely when `total <= 0`).
 
+	@NoGC
 	pub fun Percent(self) -> F64 {
 		self.Ratio() * 100.0
 	}
 
 	/// Computes throughput in items (or bytes) per second at `elapsedMs` milliseconds.
 
+	@NoGC
 	pub fun RatePerSec(self, elapsedMs: I64) -> F64 {
 		if elapsedMs <= 0 || self.current <= 0 {
 			return 0.0
@@ -180,6 +187,7 @@ def Bar {
 	/// Estimates remaining duration in milliseconds given `elapsedMs` elapsed milliseconds.
 	/// Returns `0` when complete, indeterminate (`total <= 0`), at `0` progress, or `elapsedMs <= 0`.
 
+	@NoGC
 	pub fun EtaMs(self, elapsedMs: I64) -> I64 {
 		if self.total <= 0 || self.current <= 0 || elapsedMs <= 0 || self.current >= self.total {
 			return 0
