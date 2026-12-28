@@ -25,7 +25,13 @@ def BarChars {
 
 	/// Creates a custom `BarChars` configuration with sub-cell partial glyphs (from smallest fraction to largest).
 
-	pub fun WithSubBlocks(leftBracket: String, fill: String, empty: String, rightBracket: String, subBlocks: List[String]) -> BarChars {
+	pub fun WithSubBlocks(
+		leftBracket: String,
+		fill: String,
+		empty: String,
+		rightBracket: String,
+		subBlocks: List[String],
+	) -> BarChars {
 		let copied: List[String] = []
 		for g in subBlocks {
 			copied.Push(g)

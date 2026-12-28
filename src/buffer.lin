@@ -40,7 +40,9 @@ def LineBuffer {
 
 	/// Appends `s` repeated `count` times.
 	pub fun AppendRepeated(var self, s: String, count: I64) {
-		if count <= 0 || s.Len() == 0 { return }
+		if count <= 0 || s.Len() == 0 {
+			return
+		}
 		var i: I64 = 0
 		for i < count {
 			self.Append(s)
@@ -196,14 +198,20 @@ pub struct TerminalWidthCache {
 
 fun ParsePositiveI64(raw: String) -> I64 {
 	let t = raw.Trim()
-	if t.Len() == 0 { return 0 }
+	if t.Len() == 0 {
+		return 0
+	}
 	var v: I64 = 0
 	var i: I64 = 0
 	for i < t.Len() {
 		let b = t.ByteAt(i)
-		if b < b'0' || b > b'9' { return 0 }
+		if b < b'0' || b > b'9' {
+			return 0
+		}
 		let d = (b - b'0') as I64
-		if v > (I64_MAX - d) / 10 { return 0 }
+		if v > (I64_MAX - d) / 10 {
+			return 0
+		}
 		v = v * 10 + d
 		i += 1
 	}
@@ -213,7 +221,11 @@ fun ParsePositiveI64(raw: String) -> I64 {
 def TerminalWidthCache {
 	/// Creates a width cache with `fallback` columns used when `COLUMNS` is unset or invalid.
 	pub fun New(fallback: I64) -> TerminalWidthCache {
-		let fb = if fallback < 1 { DEFAULT_TERMINAL_WIDTH } else { fallback }
+		let fb = if fallback < 1 {
+			DEFAULT_TERMINAL_WIDTH
+		} else {
+			fallback
+		}
 		TerminalWidthCache{
 			state: box TerminalWidthState{
 				cached: fb

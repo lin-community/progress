@@ -35,7 +35,9 @@ fun FormatTenths(val: F64) -> String {
 }
 
 fun AppendRepeated(sb: StringBuilder, s: String, count: I64) {
-	if count <= 0 || s.Len() == 0 { return }
+	if count <= 0 || s.Len() == 0 {
+		return
+	}
 	var i: I64 = 0
 	for i < count {
 		sb.Append(s)

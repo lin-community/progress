@@ -153,8 +153,12 @@ def Bar {
 	/// Returns completion ratio in `0.0..=1.0` (returns `0.0` safely when `total <= 0`).
 
 	pub fun Ratio(self) -> F64 {
-		if self.total <= 0 || self.current <= 0 { return 0.0 }
-		if self.current >= self.total { return 1.0 }
+		if self.total <= 0 || self.current <= 0 {
+			return 0.0
+		}
+		if self.current >= self.total {
+			return 1.0
+		}
 		self.current as F64 / self.total as F64
 	}
 
@@ -167,7 +171,9 @@ def Bar {
 	/// Computes throughput in items (or bytes) per second at `elapsedMs` milliseconds.
 
 	pub fun RatePerSec(self, elapsedMs: I64) -> F64 {
-		if elapsedMs <= 0 || self.current <= 0 { return 0.0 }
+		if elapsedMs <= 0 || self.current <= 0 {
+			return 0.0
+		}
 		self.current as F64 * 1000.0 / elapsedMs as F64
 	}
 
@@ -180,7 +186,9 @@ def Bar {
 		}
 		let rem = self.total - self.current
 		let est = rem as F64 * elapsedMs as F64 / self.current as F64
-		if est >= ETA_BOUND_MS { return I64_MAX }
+		if est >= ETA_BOUND_MS {
+			return I64_MAX
+		}
 		(est + 0.5) as I64
 	}
 
@@ -188,11 +196,7 @@ def Bar {
 
 	pub fun ElapsedMs(self) -> I64 {
 		let ns = time.ElapsedNanos(self.startNanos)
-		if ns <= 0 {
-			0
-		} else {
-			ns / 1000000
-		}
+		if ns <= 0 { 0 } else { ns / 1000000 }
 	}
 
 	/// Appends only the visual bar track (including brackets if configured by `self.style`) into `out`.

@@ -153,7 +153,9 @@ fun TestBarStylesAndSmoothEighths(t: ^testing.Test) {
 	var smooth1 = Bar.New(8)
 	smooth1.SetWidth(1)
 	smooth1.SetStyle(.Smooth)
-	let expectedSingle: List[String] = ["[ ]", "[▏]", "[▎]", "[▍]", "[▌]", "[▋]", "[▊]", "[▉]", "[█]"]
+	let expectedSingle: List[String] = [
+		"[ ]", "[▏]", "[▎]", "[▍]", "[▌]", "[▋]", "[▊]", "[▉]", "[█]",
+	]
 	var step: I64 = 0
 	for step <= 8 {
 		smooth1.Set(step)
@@ -208,7 +210,10 @@ fun TestBarThroughputEtaAndDeterministicRender(t: ^testing.Test) {
 	dl.Set(8388608)
 	t.Equal(dl.RatePerSec(2000), 4194304.0)
 	t.Equal(dl.EtaMs(2000), 6000)
-	t.Equal(dl.RenderAt(2000), "fetch ██░░░░░░ 25.0% 8.0 MiB/32.0 MiB 4.0 MiB/s ETA 00:06 lin-darwin-arm64.tar.gz")
+	t.Equal(
+		dl.RenderAt(2000),
+		"fetch ██░░░░░░ 25.0% 8.0 MiB/32.0 MiB 4.0 MiB/s ETA 00:06 lin-darwin-arm64.tar.gz",
+	)
 
 	// ANSI draw framing: `\r` + line + `\u{1B}[K`
 	let drawn = dl.DrawLineAt(2000)
@@ -236,7 +241,10 @@ fun TestBarThroughputEtaAndDeterministicRender(t: ^testing.Test) {
 	readmeBar.SetPrefix("download")
 	readmeBar.SetMessage("lin-0.1.0.tar.gz")
 	readmeBar.Set(16777216)
-	t.Equal(readmeBar.RenderAt(2000), "download [██████████          ] 50.0% 16.0 MiB/32.0 MiB 8.0 MiB/s ETA 00:02 lin-0.1.0.tar.gz")
+	t.Equal(
+		readmeBar.RenderAt(2000),
+		"download [██████████          ] 50.0% 16.0 MiB/32.0 MiB 8.0 MiB/s ETA 00:02 lin-0.1.0.tar.gz",
+	)
 
 	// Live wall-clock Render() smoke check
 	let live = dl.Render()
@@ -296,7 +304,7 @@ fun TestSpinnerPresetsAndCustomFrames(t: ^testing.Test) {
 	t.Equal(bounceSp.FrameAt(2), "⠄")
 
 	// Custom frames + defensive copy + empty-list safety
-	var srcFrames: List[String] = ["[.  ]", "[.. ]", "[...]"]
+	let srcFrames: List[String] = ["[.  ]", "[.. ]", "[...]"]
 	var custom = Spinner.Custom(srcFrames)
 	srcFrames.Set(0, "MUTATED")
 	custom.SetMessage("Uploading")
@@ -384,7 +392,7 @@ fun TestLineBufferRendererReuseAndTerminalWidthCache(t: ^testing.Test) {
 	// TerminalWidthCache probes COLUMNS only once until Invalidate
 	let prevColumns = os.LookupEnv("COLUMNS")
 	let setRes = os.SetEnv("COLUMNS", "132")
-	var cache = TerminalWidthCache.New(80)
+	let cache = TerminalWidthCache.New(80)
 	t.Equal(cache.Width(), 132)
 	t.Equal(cache.Width(), 132)
 	t.Equal(cache.Width(), 132)
@@ -430,7 +438,7 @@ fun BenchBarRenderAt(b: ^testing.Bench) {
 	bar.Set(16777216)
 	let holder = box BenchRendererHolder{ r: ProgressLineRenderer.New() }
 	b.SetBytes(120)
-	b.Iter(() => { b.Keep(holder.r.RenderAt(bar, 2000)) })
+	b.Iter { => b.Keep(holder.r.RenderAt(bar, 2000)) }
 }
 
 @Test
@@ -552,7 +560,14 @@ fun TestBarRenderAndFinishIntoPaths(t: ^testing.Test) {
 
 @Test
 fun TestBarIntoPipelinesMatchConvenienceApisAcrossStyles(t: ^testing.Test) {
-	let styles: List[BarStyle] = [.Ascii, .Block, .Smooth, .Line, .Custom(BarChars.New("<", "#", ">", ".", ">")), .Custom(BarChars.WithSubBlocks("|", "▓", "·", "|", ["░", "▒"]))]
+	let styles: List[BarStyle] = [
+		.Ascii,
+		.Block,
+		.Smooth,
+		.Line,
+		.Custom(BarChars.New("<", "#", ">", ".", ">")),
+		.Custom(BarChars.WithSubBlocks("|", "▓", "·", "|", ["░", "▒"])),
+	]
 	let positions: List[I64] = [0, 1, 5, 10]
 
 	var out = LineBuffer.New()
@@ -613,7 +628,9 @@ fun TestBarIntoPipelinesMatchConvenienceApisAcrossStyles(t: ^testing.Test) {
 
 @Test
 fun TestLineBufferFormattersMatchStringHelpers(t: ^testing.Test) {
-	let byteValues: List[I64] = [-1, 0, 511, 512, 1023, 1024, 1536, 1048575, 33554432, 9223372036854775807]
+	let byteValues: List[I64] = [
+		-1, 0, 511, 512, 1023, 1024, 1536, 1048575, 33554432, 9223372036854775807,
+	]
 	for v in byteValues {
 		var bytesBuf = LineBuffer.New()
 		bytesBuf.AppendBytes(v)
@@ -650,11 +667,11 @@ fun BenchBarRenderAtInto(b: ^testing.Bench) {
 		spinner: Spinner.WithMessage(.Dots, "Compiling")
 	}
 	b.SetBytes(120)
-	b.Iter(() => {
+	b.Iter { =>
 		holder.buf.Clear()
 		bar.RenderAtInto(var holder.buf, 2000)
 		b.Keep(holder.buf.Len())
-	})
+	}
 }
 
 @Bench
@@ -665,9 +682,9 @@ fun BenchSpinnerRenderAtInto(b: ^testing.Bench) {
 	}
 	holder.spinner.SetPrefix("[1/4]")
 	b.SetBytes(24)
-	b.Iter(() => {
+	b.Iter { =>
 		holder.buf.Clear()
 		holder.spinner.RenderAtInto(var holder.buf, 3)
 		b.Keep(holder.buf.Len())
-	})
+	}
 }

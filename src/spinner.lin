@@ -89,7 +89,9 @@ def Spinner {
 
 	pub fun FrameAt(self, step: I64) -> String {
 		let n = self.frames.Len()
-		if n == 0 { return "" }
+		if n == 0 {
+			return ""
+		}
 		var idx = step % n
 		if idx < 0 {
 			idx += n
