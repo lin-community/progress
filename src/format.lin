@@ -78,8 +78,7 @@ const IEC_UNIT_COUNT: I64 = 6
 const RATE_UNIT_COUNT: I64 = 6
 const SMOOTH_STEPS_PER_CELL: I64 = 8
 
-// WORKAROUND(lin): const List values are re-materialized on every use (see LIN_ISSUES.md #ISSUE-024),
-// so hot render paths resolve unit names via match helpers instead of a const list.
+// Resolve IEC unit names via zero-alloc @NoGC match helpers for hot render paths.
 @NoGC
 fun ByteUnitName(idx: I64) -> String {
 	match idx {

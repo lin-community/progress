@@ -1,0 +1,29 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+const BENCH_BYTE_SAMPLES: Slice[I64] = [
+	0, 512, 1024, 65536, 1048576, 33554432, 2576980378, 1099511627776,
+]
+
+@Bench
+fun BenchFormatBytesHotPath(b: ^testing.Bench) {
+	let idx: List[I64] = [0]
+	b.SetBytes(16)
+	b.Iter { =>
+		let sample = BENCH_BYTE_SAMPLES[idx[0] % BENCH_BYTE_SAMPLES.Len()]
+		b.Keep(FormatBytes(sample))
+		idx.Set(0, idx[0] + 1)
+	}
+}
+
+@Bench
+fun BenchFormatDurationMsHotPath(b: ^testing.Bench) {
+	let idx: List[I64] = [0]
+	b.SetBytes(8)
+	b.Iter { =>
+		let ms = idx[0] % 86400 * 1000
+		b.Keep(FormatDurationMs(ms))
+		idx.Set(0, idx[0] + 1)
+	}
+}
