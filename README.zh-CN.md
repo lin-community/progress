@@ -1,6 +1,6 @@
 # progress
 
-[English](README.md) | **简体中文**
+[English](README.md) | 简体中文
 
 面向 [Lin](https://github.com/linlang-dev/lin) 编程语言的零依赖终端进度条、平滑子字符 Unicode 进度条、字节吞吐/ETA 估算器以及 CLI 旋转指示器（spinner）。
 
@@ -18,9 +18,10 @@
   - `LineBuffer` 是仅追加的 UTF-8 字节缓冲区，内置零分配的整数、字节、速率与时长格式化器以及 `Clear()`。
   - 所有 `*Into` 渲染方法都会向调用方持有的 `LineBuffer` **追加写入而不会清空已有内容**；复用缓冲区绘制新帧前请先调用 `buf.Clear()`。
   - `ProgressLineRenderer` 缓存终端宽度探测结果，并在多次 `RenderAt`/`DrawLineAt` 调用间复用内部缓冲区。
-- **格式化辅助函数**：
+- **格式化辅助函数（`@NoGC`）**：
   - `FormatDurationMs(ms)`（`00:05`、`02:14`、`1:05:09`）
   - `FormatBytes(bytes)`（`512 B`、`1.5 KiB`、`32.0 MiB`、`2.4 GiB`）
+  - 纯数值计算与字形查表辅助函数均已标注 `@NoGC`，降低渲染热路径 GC 开销。
 
 ## 安装
 
@@ -28,8 +29,10 @@
 
 ```toml
 [dependencies]
-"lin-community/progress" = "*"
+"lin-community/progress" = "0.1.8"
 ```
+
+要求 Lin `>=0.22.0`。
 
 ```bash
 lin fetch

@@ -1,5 +1,7 @@
 # progress
 
+English | [简体中文](README.zh-CN.md)
+
 Zero-dependency terminal progress bars, smooth sub-cell Unicode bars, byte throughput/ETA estimators, and CLI spinners for the [Lin](https://github.com/linlang-dev/lin) programming language.
 
 ## Features
@@ -16,16 +18,19 @@ Zero-dependency terminal progress bars, smooth sub-cell Unicode bars, byte throu
   - `LineBuffer` is an append-only UTF-8 byte buffer with allocation-free integer, byte, rate, and duration formatters plus `Clear()`.
   - Every `*Into` render method appends into the caller-owned `LineBuffer` **without clearing existing contents**; call `buf.Clear()` before reusing a buffer for a replacement frame.
   - `ProgressLineRenderer` caches the terminal width probe and reuses its internal buffer across `RenderAt`/`DrawLineAt` calls.
-- **Formatting Helpers**:
+- **Formatting Helpers (`@NoGC`)**:
   - `FormatDurationMs(ms)` (`00:05`, `02:14`, `1:05:09`)
   - `FormatBytes(bytes)` (`512 B`, `1.5 KiB`, `32.0 MiB`, `2.4 GiB`)
+  - Pure math and glyph lookup helpers are annotated `@NoGC` for zero-GC-overhead rendering.
 
 ## Installation
 
 ```toml
 [dependencies]
-"lin-community/progress" = "0.1.5"
+"lin-community/progress" = "0.1.8"
 ```
+
+Requires Lin `>=0.22.0`.
 
 ```bash
 lin fetch
