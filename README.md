@@ -27,7 +27,7 @@ Zero-dependency terminal progress bars, smooth sub-cell Unicode bars, byte throu
 
 ```toml
 [dependencies]
-"lin-community/progress" = "0.1.8"
+"lin-community/progress" = "0.1.10"
 ```
 
 Requires Lin `>=0.22.0`.
@@ -35,6 +35,20 @@ Requires Lin `>=0.22.0`.
 ```bash
 lin fetch
 ```
+
+## Performance
+
+Measured on Apple Silicon (`aarch64-macos`) with [Lin](https://github.com/linlang-dev/lin) `0.22.0-rc.1` (`lin bench . --opt speed --samples 5 --time 200ms`, `0 unsafe`):
+
+| Benchmark | `0.1.9` Median | `0.1.10` Median | Speedup | `0.1.10` Throughput | B/op | allocs/op |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `BenchBarRenderAtInto` | 1.3 us | 381.5 ns | 3.41× | 300.0 MB/s | 0 B | 0 |
+| `BenchBarRenderAt` | 1.3 us | 516.2 ns | 2.52× | 221.7 MB/s | 112 B | 1 |
+| `BenchSpinnerRenderAtInto` | 202.1 ns | 91.0 ns | 2.22× | 251.4 MB/s | 0 B | 0 |
+| `BenchFormatDurationMsHotPath` | 171.6 ns | 84.8 ns | 2.02× | 90.0 MB/s | 16 B | 1 |
+| `BenchFormatBytesHotPath` | 161.9 ns | 92.5 ns | 1.75× | 164.9 MB/s | 14 B | 1 |
+
+`0.1.10` replaces byte-by-byte `LineBuffer.Append` / `AppendRepeated` loops with bulk `AppendSlice` and 64-repeat `.rodata` track chunks, batches bar statistics into a single stack `Array[U8, 128]` flush, and formats `FormatBytes` / `FormatDurationMs` directly on stack arrays (`2 -> 1` alloc).
 
 ## Usage
 

@@ -86,11 +86,13 @@ def Spinner {
 	}
 
 	/// Returns the spinner glyph at `step` (wrapping cyclically, and handling negative steps or empty frames safely).
-
 	pub fun FrameAt(self, step: I64) -> String {
 		let n = self.frames.Len()
 		if n == 0 {
 			return ""
+		}
+		if step >= 0 && step < n {
+			return self.frames[step]
 		}
 		var idx = step % n
 		if idx < 0 {
@@ -107,96 +109,85 @@ def Spinner {
 	}
 
 	/// Renders the spinner line at `step` (`[prefix ]<frame>[ <message>]`).
-
 	pub fun RenderAt(self, step: I64) -> String {
-		var out = LineBuffer.New()
+		var out = LineBuffer.WithCapacity(64)
 		self.RenderAtInto(var out, step)
 		out.Build()
 	}
 
 	/// Renders the spinner line at the current `self.step`.
-
 	pub fun Render(self) -> String {
 		self.RenderAt(self.step)
 	}
 
 	/// Appends the spinner line at the current `self.step` into `out`.
-
 	pub fun RenderInto(self, var out: LineBuffer) {
 		self.RenderAtInto(var out, self.step)
 	}
 
 	/// Appends a completion status line replacing the spinner glyph with `symbol` and `msg` (e.g. `✓ Done`) into `out`.
-
 	pub fun FinishSymbolInto(self, var out: LineBuffer, symbol: String, msg: String) {
 		var wrote = false
-		if self.prefix != "" {
-			out.Append(self.prefix)
+		if self.prefix.Len() > 0 {
+			out.bytes.AppendSlice(self.prefix.Bytes())
 			wrote = true
 		}
-		if symbol != "" {
+		if symbol.Len() > 0 {
 			if wrote {
-				out.AppendByte(b' ')
+				out.bytes.Push(b' ')
 			}
-			out.Append(symbol)
+			out.bytes.AppendSlice(symbol.Bytes())
 			wrote = true
 		}
-		if msg != "" {
+		if msg.Len() > 0 {
 			if wrote {
-				out.AppendByte(b' ')
+				out.bytes.Push(b' ')
 			}
-			out.Append(msg)
+			out.bytes.AppendSlice(msg.Bytes())
 		}
 	}
 
 	/// Formats a terminal completion status line replacing the spinner glyph with `symbol` and `msg` (e.g. `✓ Done`).
-
 	pub fun FinishSymbol(self, symbol: String, msg: String) -> String {
-		var out = LineBuffer.New()
+		var out = LineBuffer.WithCapacity(64)
 		self.FinishSymbolInto(var out, symbol, msg)
 		out.Build()
 	}
 
 	/// Appends the carriage-return ANSI redraw sequence (`\r` + spinner line + `\u{1B}[K`) into `out` at `step`.
-
 	pub fun DrawLineAtInto(self, var out: LineBuffer, step: I64) {
-		out.AppendByte(b'\r')
+		out.bytes.Push(b'\r')
 		self.RenderAtInto(var out, step)
-		out.Append("\x1B[K")
+		out.bytes.AppendSlice("\x1B[K".Bytes())
 	}
 
 	/// Formats the carriage-return ANSI redraw sequence (`\r` + spinner line + `\u{1B}[K`) at `step`.
-
 	pub fun DrawLineAt(self, step: I64) -> String {
-		var out = LineBuffer.New()
+		var out = LineBuffer.WithCapacity(64)
 		self.DrawLineAtInto(var out, step)
 		out.Build()
 	}
 
 	/// Appends the live spinner redraw sequence at the current `self.step` into `out`.
-
 	pub fun DrawLineInto(self, var out: LineBuffer) {
 		self.DrawLineAtInto(var out, self.step)
 	}
 
 	/// Writes `\r`, the current spinner line, and ANSI clear-to-EOL (`\u{1B}[K`) to stdout.
-
 	pub fun Draw(self) {
 		Print(self.DrawLineAt(self.step))
 	}
 
 	/// Appends the final completion symbol and message line (`\r` + line + `\u{1B}[K\n`) into `out`.
-
 	pub fun FinishLineInto(self, var out: LineBuffer, symbol: String, msg: String) {
-		out.AppendByte(b'\r')
+		out.bytes.Push(b'\r')
 		self.FinishSymbolInto(var out, symbol, msg)
-		out.Append("\x1B[K\n")
+		out.bytes.AppendSlice("\x1B[K\n".Bytes())
 	}
 
 	/// Formats the final completion symbol and message line (`\r` + line + `\u{1B}[K\n`).
-
 	pub fun FinishLine(self, symbol: String, msg: String) -> String {
-		var out = LineBuffer.New()
+		var out = LineBuffer.WithCapacity(64)
 		self.FinishLineInto(var out, symbol, msg)
 		out.Build()
 	}

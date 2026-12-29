@@ -629,7 +629,8 @@ fun TestBarIntoPipelinesMatchConvenienceApisAcrossStyles(t: ^testing.Test) {
 @Test
 fun TestLineBufferFormattersMatchStringHelpers(t: ^testing.Test) {
 	let byteValues: List[I64] = [
-		-1, 0, 511, 512, 1023, 1024, 1536, 1048575, 33554432, 9223372036854775807,
+		-1, 0, 511, 512, 1023, 1024, 1536, 1048524, 1048525, 1048575, 1048576, 33554432,
+		9223372036854775807,
 	]
 	for v in byteValues {
 		var bytesBuf = LineBuffer.New()
@@ -639,6 +640,20 @@ fun TestLineBufferFormattersMatchStringHelpers(t: ^testing.Test) {
 		var durationBuf = LineBuffer.New()
 		durationBuf.AppendDurationMs(v)
 		t.Equal(durationBuf.Build(), FormatDurationMs(v))
+	}
+
+	// Verify multi-chunk (>64 cell) track rendering across all built-in styles.
+	let styles: List[BarStyle] = [.Ascii, .Block, .Smooth, .Line]
+	for st in styles {
+		var wide = Bar.New(200)
+		wide.SetWidth(150)
+		wide.SetStyle(st)
+		wide.Set(100)
+		let rendered = wide.RenderBar()
+		var buf = LineBuffer.New()
+		wide.RenderBarInto(var buf)
+		t.Equal(buf.Build(), rendered)
+		t.Assert(rendered.Len() >= 150)
 	}
 
 	var clampBuf = LineBuffer.New()

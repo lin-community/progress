@@ -97,80 +97,27 @@ def BarStyle {
 	}
 }
 
-struct BarRenderGlyphs {
-	leftBracket: String
-	rightBracket: String
-	fill: String
-	head: String
-	empty: String
-	smooth: Bool
-	subBlocks: ?List[String]
-}
-
-fun ResolveRenderGlyphs(style: BarStyle) -> BarRenderGlyphs {
-	match style {
-		.Ascii => BarRenderGlyphs{
-			leftBracket: "["
-			rightBracket: "]"
-			fill: "="
-			head: ">"
-			empty: " "
-			smooth: false
-			subBlocks: .None
-		}
-		.Block => BarRenderGlyphs{
-			leftBracket: ""
-			rightBracket: ""
-			fill: "█"
-			head: ""
-			empty: "░"
-			smooth: false
-			subBlocks: .None
-		}
-		.Smooth => BarRenderGlyphs{
-			leftBracket: "["
-			rightBracket: "]"
-			fill: "█"
-			head: ""
-			empty: " "
-			smooth: true
-			subBlocks: .None
-		}
-		.Line => BarRenderGlyphs{
-			leftBracket: ""
-			rightBracket: ""
-			fill: "━"
-			head: ""
-			empty: "─"
-			smooth: false
-			subBlocks: .None
-		}
-		.Custom(chars) => BarRenderGlyphs{
-			leftBracket: chars.leftBracket
-			rightBracket: chars.rightBracket
-			fill: chars.fill
-			head: chars.head
-			empty: chars.empty
-			smooth: false
-			subBlocks: .Some(chars.subBlocks)
-		}
+@NoGC
+fun CalcFilledCells(ratio: F64, w: I64) -> I64 {
+	if ratio >= 1.0 {
+		return w
+	}
+	if ratio <= 0.0 {
+		return 0
+	}
+	let filled = (ratio * w as F64 + 1.0e-9) as I64
+	if filled < 0 {
+		0
+	} else if filled > w {
+		w
+	} else {
+		filled
 	}
 }
 
 fun AppendBarHeadCells(var out: LineBuffer, ratio: F64, w: I64, fill: String, head: String, empty: String) {
-	var filled: I64 = 0
-	if ratio >= 1.0 {
-		filled = w
-	} else if ratio > 0.0 {
-		filled = (ratio * w as F64 + 1.0e-9) as I64
-		if filled < 0 {
-			filled = 0
-		}
-		if filled > w {
-			filled = w
-		}
-	}
-	if head != "" && filled > 0 && filled < w {
+	let filled = CalcFilledCells(ratio, w)
+	if head.Len() > 0 && filled > 0 && filled < w {
 		out.AppendRepeated(fill, filled - 1)
 		out.Append(head)
 		out.AppendRepeated(empty, w - filled)

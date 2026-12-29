@@ -1,68 +1,5 @@
 // Formatting helpers, numeric bounds, and IEC unit tables for progress bars.
 
-fun AppendPad2(sb: StringBuilder, n: I64) {
-	if n < 10 {
-		sb.AppendByte(b'0')
-	}
-	sb.AppendI64(n)
-}
-
-fun Pad2(n: I64) -> String {
-	let sb = StringBuilder.New()
-	AppendPad2(sb, n)
-	sb.Build()
-}
-
-fun AppendFormatTenths(sb: StringBuilder, val: F64) {
-	if val <= 0.0 {
-		sb.Append("0.0")
-		return
-	}
-	if val >= TENTHS_MAX_VALUE {
-		sb.Append(TENTHS_MAX_TEXT)
-		return
-	}
-	let tenths = (val * 10.0 + 0.5) as I64
-	sb.AppendI64(tenths / 10)
-	sb.AppendByte(b'.')
-	sb.AppendI64(tenths % 10)
-}
-
-fun FormatTenths(val: F64) -> String {
-	let sb = StringBuilder.New()
-	AppendFormatTenths(sb, val)
-	sb.Build()
-}
-
-fun AppendRepeated(sb: StringBuilder, s: String, count: I64) {
-	if count <= 0 || s.Len() == 0 {
-		return
-	}
-	var i: I64 = 0
-	for i < count {
-		sb.Append(s)
-		i += 1
-	}
-}
-
-fun AppendFormatDurationMs(sb: StringBuilder, ms: I64) {
-	let totalSec = if ms <= 0 { 0 } else { ms / 1000 }
-	let hours = totalSec / 3600
-	let mins = totalSec % 3600 / 60
-	let secs = totalSec % 60
-	if hours > 0 {
-		sb.AppendI64(hours)
-		sb.AppendByte(b':')
-		AppendPad2(sb, mins)
-		sb.AppendByte(b':')
-		AppendPad2(sb, secs)
-	} else {
-		AppendPad2(sb, mins)
-		sb.AppendByte(b':')
-		AppendPad2(sb, secs)
-	}
-}
-
 const I64_MAX: I64 = 9223372036854775807
 const I64_MIN: I64 = -9223372036854775807 - 1
 const DEFAULT_TERMINAL_WIDTH: I64 = 80
@@ -72,6 +9,7 @@ const TENTHS_MAX_VALUE: F64 = 9.0e17
 const TENTHS_MAX_TEXT: String = "900000000000000000.0"
 const BYTE_UNIT_THRESHOLD: I64 = 1024
 const BYTES_PER_KIB: F64 = 1024.0
+const INV_BYTES_PER_KIB: F64 = 1.0 / 1024.0
 const BYTE_UNIT_ROLLOVER: F64 = 1023.95
 const ETA_BOUND_MS: F64 = 9.0e18
 const IEC_UNIT_COUNT: I64 = 6
@@ -117,80 +55,270 @@ fun SmoothSubBlockAt(idx: I64) -> String {
 	}
 }
 
-fun AppendFormatBytes(sb: StringBuilder, bytes: I64) {
+@NoGC
+fun WriteNonNegI64Buf32(var buf: Array[U8, 32], pos: I64, v: I64) -> I64 {
+	if v < 10 {
+		buf[pos] = (48 + v) as U8
+		return pos + 1
+	}
+	if v < 100 {
+		buf[pos] = (48 + v / 10) as U8
+		buf[pos + 1] = (48 + v % 10) as U8
+		return pos + 2
+	}
+	if v < 1000 {
+		buf[pos] = (48 + v / 100) as U8
+		buf[pos + 1] = (48 + v / 10 % 10) as U8
+		buf[pos + 2] = (48 + v % 10) as U8
+		return pos + 3
+	}
+	if v < 10000 {
+		buf[pos] = (48 + v / 1000) as U8
+		buf[pos + 1] = (48 + v / 100 % 10) as U8
+		buf[pos + 2] = (48 + v / 10 % 10) as U8
+		buf[pos + 3] = (48 + v % 10) as U8
+		return pos + 4
+	}
+	var tmp: Array[U8, 20] = Array.Zero()
+	var x = v
+	var cnt: I64 = 0
+	for x > 0 && cnt < 20 {
+		tmp[cnt] = (48 + x % 10) as U8
+		x = x / 10
+		cnt += 1
+	}
+	var p = pos
+	var i = cnt - 1
+	for i >= 0 {
+		buf[p] = tmp[i]
+		p += 1
+		i -= 1
+	}
+	p
+}
+
+@NoGC
+fun WriteNonNegI64Buf128(var buf: Array[U8, 128], pos: I64, v: I64) -> I64 {
+	if v < 10 {
+		buf[pos] = (48 + v) as U8
+		return pos + 1
+	}
+	if v < 100 {
+		buf[pos] = (48 + v / 10) as U8
+		buf[pos + 1] = (48 + v % 10) as U8
+		return pos + 2
+	}
+	if v < 1000 {
+		buf[pos] = (48 + v / 100) as U8
+		buf[pos + 1] = (48 + v / 10 % 10) as U8
+		buf[pos + 2] = (48 + v % 10) as U8
+		return pos + 3
+	}
+	if v < 10000 {
+		buf[pos] = (48 + v / 1000) as U8
+		buf[pos + 1] = (48 + v / 100 % 10) as U8
+		buf[pos + 2] = (48 + v / 10 % 10) as U8
+		buf[pos + 3] = (48 + v % 10) as U8
+		return pos + 4
+	}
+	var tmp: Array[U8, 20] = Array.Zero()
+	var x = v
+	var cnt: I64 = 0
+	for x > 0 && cnt < 20 {
+		tmp[cnt] = (48 + x % 10) as U8
+		x = x / 10
+		cnt += 1
+	}
+	var p = pos
+	var i = cnt - 1
+	for i >= 0 {
+		buf[p] = tmp[i]
+		p += 1
+		i -= 1
+	}
+	p
+}
+
+@NoGC
+fun WriteStrBuf128(var buf: Array[U8, 128], pos: I64, s: String) -> I64 {
+	let bs = s.Bytes()
+	let n = bs.Len()
+	var i: I64 = 0
+	for i < n {
+		buf[pos + i] = bs[i]
+		i += 1
+	}
+	pos + n
+}
+
+@NoGC
+fun WriteTenthsBuf128(var buf: Array[U8, 128], pos: I64, val: F64) -> I64 {
+	if val <= 0.0 {
+		buf[pos] = b'0'
+		buf[pos + 1] = b'.'
+		buf[pos + 2] = b'0'
+		return pos + 3
+	}
+	if val >= TENTHS_MAX_VALUE {
+		return WriteStrBuf128(var buf, pos, TENTHS_MAX_TEXT)
+	}
+	let tenths = (val * 10.0 + 0.5) as I64
+	let p = WriteNonNegI64Buf128(var buf, pos, tenths / 10)
+	buf[p] = b'.'
+	buf[p + 1] = (48 + tenths % 10) as U8
+	p + 2
+}
+
+@NoGC
+fun WriteBytesBuf128(var buf: Array[U8, 128], pos: I64, bytes: I64) -> I64 {
 	if bytes <= 0 {
-		sb.Append("0 B")
-		return
+		buf[pos] = b'0'
+		buf[pos + 1] = b' '
+		buf[pos + 2] = b'B'
+		return pos + 3
 	}
 	if bytes < BYTE_UNIT_THRESHOLD {
-		sb.AppendI64(bytes)
-		sb.Append(" B")
-		return
+		let p = WriteNonNegI64Buf128(var buf, pos, bytes)
+		buf[p] = b' '
+		buf[p + 1] = b'B'
+		return p + 2
 	}
-	var v = bytes as F64 / BYTES_PER_KIB
+	var v = bytes as F64 * INV_BYTES_PER_KIB
 	var idx: I64 = 0
 	for idx + 1 < IEC_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
-		v = v / BYTES_PER_KIB
+		v = v * INV_BYTES_PER_KIB
 		idx += 1
 	}
-	AppendFormatTenths(sb, v)
-	sb.AppendByte(b' ')
-	sb.Append(ByteUnitName(idx))
+	let p = WriteTenthsBuf128(var buf, pos, v)
+	buf[p] = b' '
+	let unit = ByteUnitName(idx).Bytes()
+	buf[p + 1] = unit[0]
+	buf[p + 2] = unit[1]
+	buf[p + 3] = unit[2]
+	p + 4
+}
+
+@NoGC
+fun WriteByteRateBuf128(var buf: Array[U8, 128], pos: I64, bytesPerSec: F64) -> I64 {
+	if bytesPerSec <= 0.0 {
+		buf[pos] = b'0'
+		buf[pos + 1] = b' '
+		buf[pos + 2] = b'B'
+		buf[pos + 3] = b'/'
+		buf[pos + 4] = b's'
+		return pos + 5
+	}
+	if bytesPerSec < BYTES_PER_KIB {
+		let rounded = (bytesPerSec + 0.5) as I64
+		if rounded < BYTE_UNIT_THRESHOLD {
+			let p = WriteNonNegI64Buf128(var buf, pos, rounded)
+			buf[p] = b' '
+			buf[p + 1] = b'B'
+			buf[p + 2] = b'/'
+			buf[p + 3] = b's'
+			return p + 4
+		}
+	}
+	var v = bytesPerSec * INV_BYTES_PER_KIB
+	var idx: I64 = 0
+	for idx + 1 < RATE_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
+		v = v * INV_BYTES_PER_KIB
+		idx += 1
+	}
+	let p = WriteTenthsBuf128(var buf, pos, v)
+	buf[p] = b' '
+	let unit = RateUnitName(idx).Bytes()
+	buf[p + 1] = unit[0]
+	buf[p + 2] = unit[1]
+	buf[p + 3] = unit[2]
+	buf[p + 4] = unit[3]
+	buf[p + 5] = unit[4]
+	p + 6
+}
+
+@NoGC
+fun WriteDurationMsBuf128(var buf: Array[U8, 128], pos: I64, ms: I64) -> I64 {
+	if ms < 1000 {
+		buf[pos] = b'0'
+		buf[pos + 1] = b'0'
+		buf[pos + 2] = b':'
+		buf[pos + 3] = b'0'
+		buf[pos + 4] = b'0'
+		return pos + 5
+	}
+	let totalSec = ms / 1000
+	let hours = totalSec / 3600
+	let rem = totalSec - hours * 3600
+	let mins = rem / 60
+	let secs = rem - mins * 60
+	var p = pos
+	if hours > 0 {
+		p = WriteNonNegI64Buf128(var buf, p, hours)
+		buf[p] = b':'
+		p += 1
+	}
+	buf[p] = (48 + mins / 10) as U8
+	buf[p + 1] = (48 + mins % 10) as U8
+	buf[p + 2] = b':'
+	buf[p + 3] = (48 + secs / 10) as U8
+	buf[p + 4] = (48 + secs % 10) as U8
+	p + 5
 }
 
 /// Formats a duration in milliseconds as `MM:SS` (under 1 hour) or `H:MM:SS` (1 hour and above).
 /// Negative durations clamp cleanly to `"00:00"`.
 pub fun FormatDurationMs(ms: I64) -> String {
-	let sb = StringBuilder.New()
-	AppendFormatDurationMs(sb, ms)
-	sb.Build()
+	if ms < 1000 {
+		return "00:00"
+	}
+	let totalSec = ms / 1000
+	let hours = totalSec / 3600
+	let rem = totalSec - hours * 3600
+	let mins = rem / 60
+	let secs = rem - mins * 60
+	var buf: Array[U8, 32] = Array.Zero()
+	var p: I64 = 0
+	if hours > 0 {
+		p = WriteNonNegI64Buf32(var buf, p, hours)
+		buf[p] = b':'
+		p += 1
+	}
+	buf[p] = (48 + mins / 10) as U8
+	buf[p + 1] = (48 + mins % 10) as U8
+	buf[p + 2] = b':'
+	buf[p + 3] = (48 + secs / 10) as U8
+	buf[p + 4] = (48 + secs % 10) as U8
+	String.FromBytes(buf[0..p + 5])
 }
 
 /// Formats a byte count using human-readable IEC binary units (`B`, `KiB`, `MiB`, `GiB`, `TiB`, `PiB`, `EiB`).
 /// Counts below 1024 render as `<N> B`; larger values render with one decimal place (e.g. `1.5 KiB`, `32.0 MiB`).
 pub fun FormatBytes(bytes: I64) -> String {
-	let sb = StringBuilder.New()
-	AppendFormatBytes(sb, bytes)
-	sb.Build()
-}
-
-fun AppendFormatByteRate(sb: StringBuilder, bytesPerSec: F64) {
-	if bytesPerSec <= 0.0 {
-		sb.Append("0 B/s")
-		return
+	if bytes <= 0 {
+		return "0 B"
 	}
-	if bytesPerSec < BYTES_PER_KIB {
-		let rounded = (bytesPerSec + 0.5) as I64
-		if rounded < BYTE_UNIT_THRESHOLD {
-			sb.AppendI64(rounded)
-			sb.Append(" B/s")
-			return
-		}
+	var buf: Array[U8, 32] = Array.Zero()
+	var p: I64 = 0
+	if bytes < BYTE_UNIT_THRESHOLD {
+		p = WriteNonNegI64Buf32(var buf, p, bytes)
+		buf[p] = b' '
+		buf[p + 1] = b'B'
+		return String.FromBytes(buf[0..p + 2])
 	}
-	var v = bytesPerSec / BYTES_PER_KIB
+	var v = bytes as F64 * INV_BYTES_PER_KIB
 	var idx: I64 = 0
-	for idx + 1 < RATE_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
-		v = v / BYTES_PER_KIB
+	for idx + 1 < IEC_UNIT_COUNT && v >= BYTE_UNIT_ROLLOVER {
+		v = v * INV_BYTES_PER_KIB
 		idx += 1
 	}
-	AppendFormatTenths(sb, v)
-	sb.AppendByte(b' ')
-	sb.Append(RateUnitName(idx))
-}
-
-fun FormatByteRate(bytesPerSec: F64) -> String {
-	let sb = StringBuilder.New()
-	AppendFormatByteRate(sb, bytesPerSec)
-	sb.Build()
-}
-
-fun AppendFormatItemRate(sb: StringBuilder, itemsPerSec: F64) {
-	AppendFormatTenths(sb, itemsPerSec)
-	sb.Append("/s")
-}
-
-fun FormatItemRate(itemsPerSec: F64) -> String {
-	let sb = StringBuilder.New()
-	AppendFormatItemRate(sb, itemsPerSec)
-	sb.Build()
+	let tenths = (v * 10.0 + 0.5) as I64
+	p = WriteNonNegI64Buf32(var buf, p, tenths / 10)
+	buf[p] = b'.'
+	buf[p + 1] = (48 + tenths % 10) as U8
+	buf[p + 2] = b' '
+	let unit = ByteUnitName(idx).Bytes()
+	buf[p + 3] = unit[0]
+	buf[p + 4] = unit[1]
+	buf[p + 5] = unit[2]
+	String.FromBytes(buf[0..p + 6])
 }

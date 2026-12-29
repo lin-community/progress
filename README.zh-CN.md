@@ -29,7 +29,7 @@
 
 ```toml
 [dependencies]
-"lin-community/progress" = "0.1.8"
+"lin-community/progress" = "0.1.10"
 ```
 
 要求 Lin `>=0.22.0`。
@@ -37,6 +37,20 @@
 ```bash
 lin fetch
 ```
+
+## 性能基准
+
+实测环境：Apple Silicon（`aarch64-macos`），[Lin](https://github.com/linlang-dev/lin) `0.22.0-rc.1`（`lin bench . --opt speed --samples 5 --time 200ms`，`0 unsafe`）：
+
+| 基准项 | `0.1.9` 中位数 | `0.1.10` 中位数 | 加速比 | `0.1.10` 吞吐 | B/op | allocs/op |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `BenchBarRenderAtInto` | 1.3 us | 381.5 ns | 3.41× | 300.0 MB/s | 0 B | 0 |
+| `BenchBarRenderAt` | 1.3 us | 516.2 ns | 2.52× | 221.7 MB/s | 112 B | 1 |
+| `BenchSpinnerRenderAtInto` | 202.1 ns | 91.0 ns | 2.22× | 251.4 MB/s | 0 B | 0 |
+| `BenchFormatDurationMsHotPath` | 171.6 ns | 84.8 ns | 2.02× | 90.0 MB/s | 16 B | 1 |
+| `BenchFormatBytesHotPath` | 161.9 ns | 92.5 ns | 1.75× | 164.9 MB/s | 14 B | 1 |
+
+`0.1.10` 将 `LineBuffer.Append` / `AppendRepeated` 逐字节循环替换为批量 `AppendSlice` 与 64 重复 `.rodata` 轨道块，将进度条统计段合并为单次栈 `Array[U8, 128]` 写入，并直接在栈数组上格式化 `FormatBytes` / `FormatDurationMs`（分配次数 `2 -> 1`）。
 
 ## 使用示例
 
