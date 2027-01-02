@@ -51,10 +51,31 @@ jobs:
         run: lin fmt --check .
 
       - name: Static check
-        run: lin check --deny-warnings .
+        run: lin check --deny-warnings --include-tests .
 
       - name: Run tests
         run: lin test --no-cache -v .
 
+      - name: Run optimized tests
+        run: lin test --no-cache --opt speed .
+
       - name: Run tests with race detector
         run: lin test --no-cache --race .
+
+      - name: Pure-Lin, zero-unsafe, and file-size gate
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rnE 'import std\.ffi|@Extern|@Link|\bunsafe\b' src --include='*.lin' --exclude='*_test.lin' --exclude='*_bench_test.lin'; then
+            echo "ERROR: forbidden FFI or unsafe usage detected in non-test src/"
+            exit 1
+          fi
+          for f in src/*.lin; do
+            case "$f" in *_test.lin|*_bench_test.lin) continue ;; esac
+            lines=$(wc -l < "$f")
+            if [ "$lines" -gt 600 ]; then
+              echo "ERROR: $f exceeds 600 lines ($lines)"
+              exit 1
+            fi
+          done

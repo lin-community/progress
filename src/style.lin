@@ -127,4 +127,100 @@ fun AppendBarHeadCells(var out: LineBuffer, ratio: F64, w: I64, fill: String, he
 	}
 }
 
-// --- Reusable Output Buffer & Terminal Width Cache ---
+// --- Track Renderer ---
+
+@Inline
+fun RenderTrackInto(var out: LineBuffer, style: BarStyle, width: I64, ratio: F64) {
+	let w = if width < 1 {
+		1
+	} else if width > MAX_BAR_WIDTH {
+		MAX_BAR_WIDTH
+	} else {
+		width
+	}
+	match style {
+		.Smooth => {
+			let maxUnits = w * SMOOTH_STEPS_PER_CELL
+			var units: I64 = 0
+			if ratio >= 1.0 {
+				units = maxUnits
+			} else if ratio > 0.0 {
+				units = (ratio * maxUnits as F64 + 1.0e-9) as I64
+				if units < 0 {
+					units = 0
+				} else if units > maxUnits {
+					units = maxUnits
+				}
+			}
+			let fullCells = units / SMOOTH_STEPS_PER_CELL
+			let rem = units - fullCells * SMOOTH_STEPS_PER_CELL
+			out.bytes.Push(b'[')
+			AppendRepeatChunk(out.bytes, REPEAT_BLOCK_FULL_64.Bytes(), 3, fullCells)
+			if rem > 0 {
+				out.bytes.AppendSlice(SmoothSubBlockAt(rem - 1).Bytes())
+				AppendRepeatChunk(out.bytes, REPEAT_SPACE_64.Bytes(), 1, w - fullCells - 1)
+			} else {
+				AppendRepeatChunk(out.bytes, REPEAT_SPACE_64.Bytes(), 1, w - fullCells)
+			}
+			out.bytes.Push(b']')
+		}
+		.Block => {
+			let filled = CalcFilledCells(ratio, w)
+			AppendRepeatChunk(out.bytes, REPEAT_BLOCK_FULL_64.Bytes(), 3, filled)
+			AppendRepeatChunk(out.bytes, REPEAT_BLOCK_EMPTY_64.Bytes(), 3, w - filled)
+		}
+		.Ascii => {
+			let filled = CalcFilledCells(ratio, w)
+			out.bytes.Push(b'[')
+			if filled > 0 && filled < w {
+				AppendRepeatChunk(out.bytes, REPEAT_EQ_64.Bytes(), 1, filled - 1)
+				out.bytes.Push(b'>')
+				AppendRepeatChunk(out.bytes, REPEAT_SPACE_64.Bytes(), 1, w - filled)
+			} else {
+				AppendRepeatChunk(out.bytes, REPEAT_EQ_64.Bytes(), 1, filled)
+				AppendRepeatChunk(out.bytes, REPEAT_SPACE_64.Bytes(), 1, w - filled)
+			}
+			out.bytes.Push(b']')
+		}
+		.Line => {
+			let filled = CalcFilledCells(ratio, w)
+			AppendRepeatChunk(out.bytes, REPEAT_LINE_FULL_64.Bytes(), 3, filled)
+			AppendRepeatChunk(out.bytes, REPEAT_LINE_EMPTY_64.Bytes(), 3, w - filled)
+		}
+		.Custom(chars) => {
+			out.Append(chars.leftBracket)
+			let rawSubs = chars.subBlocks
+			var partialCount = rawSubs.Len()
+			if partialCount >= 2 && rawSubs[partialCount - 1] == chars.fill {
+				partialCount -= 1
+			}
+			if partialCount > 0 {
+				let stepsPerCell = partialCount + 1
+				let maxUnits = w * stepsPerCell
+				var units: I64 = 0
+				if ratio >= 1.0 {
+					units = maxUnits
+				} else if ratio > 0.0 {
+					units = (ratio * maxUnits as F64 + 1.0e-9) as I64
+					if units < 0 {
+						units = 0
+					} else if units > maxUnits {
+						units = maxUnits
+					}
+				}
+				let fullCells = units / stepsPerCell
+				let rem = units % stepsPerCell
+				out.AppendRepeated(chars.fill, fullCells)
+				if rem > 0 {
+					out.Append(rawSubs[rem - 1])
+					out.AppendRepeated(chars.empty, w - fullCells - 1)
+				} else {
+					out.AppendRepeated(chars.empty, w - fullCells)
+				}
+			} else {
+				AppendBarHeadCells(var out, ratio, w, chars.fill, chars.head, chars.empty)
+			}
+			out.Append(chars.rightBracket)
+		}
+	}
+}

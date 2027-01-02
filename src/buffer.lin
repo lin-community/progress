@@ -11,6 +11,7 @@ const REPEAT_BLOCK_EMPTY_64: String = "░░░░░░░░░░░░░�
 const REPEAT_LINE_FULL_64: String = "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 const REPEAT_LINE_EMPTY_64: String = "────────────────────────────────────────────────────────────────"
 
+@Inline
 fun AppendRepeatChunk(dst: List[U8], chunk: Slice[U8], unitBytes: I64, count: I64) {
 	if count <= 0 {
 		return

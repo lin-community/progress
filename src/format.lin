@@ -17,6 +17,7 @@ const RATE_UNIT_COUNT: I64 = 6
 const SMOOTH_STEPS_PER_CELL: I64 = 8
 
 // Resolve IEC unit names via zero-alloc @NoGC match helpers for hot render paths.
+@Inline
 @NoGC
 fun ByteUnitName(idx: I64) -> String {
 	match idx {
@@ -29,6 +30,7 @@ fun ByteUnitName(idx: I64) -> String {
 	}
 }
 
+@Inline
 @NoGC
 fun RateUnitName(idx: I64) -> String {
 	match idx {
@@ -41,6 +43,7 @@ fun RateUnitName(idx: I64) -> String {
 	}
 }
 
+@Inline
 @NoGC
 fun SmoothSubBlockAt(idx: I64) -> String {
 	match idx {
@@ -151,6 +154,7 @@ fun WriteStrBuf128(var buf: Array[U8, 128], pos: I64, s: String) -> I64 {
 	pos + n
 }
 
+@Inline
 @NoGC
 fun WriteTenthsBuf128(var buf: Array[U8, 128], pos: I64, val: F64) -> I64 {
 	if val <= 0.0 {
@@ -169,6 +173,7 @@ fun WriteTenthsBuf128(var buf: Array[U8, 128], pos: I64, val: F64) -> I64 {
 	p + 2
 }
 
+@Inline
 @NoGC
 fun WriteBytesBuf128(var buf: Array[U8, 128], pos: I64, bytes: I64) -> I64 {
 	if bytes <= 0 {
@@ -198,6 +203,7 @@ fun WriteBytesBuf128(var buf: Array[U8, 128], pos: I64, bytes: I64) -> I64 {
 	p + 4
 }
 
+@Inline
 @NoGC
 fun WriteByteRateBuf128(var buf: Array[U8, 128], pos: I64, bytesPerSec: F64) -> I64 {
 	if bytesPerSec <= 0.0 {
@@ -236,6 +242,7 @@ fun WriteByteRateBuf128(var buf: Array[U8, 128], pos: I64, bytesPerSec: F64) -> 
 	p + 6
 }
 
+@Inline
 @NoGC
 fun WriteDurationMsBuf128(var buf: Array[U8, 128], pos: I64, ms: I64) -> I64 {
 	if ms < 1000 {
@@ -276,13 +283,19 @@ pub fun FormatDurationMs(ms: I64) -> String {
 	let rem = totalSec - hours * 3600
 	let mins = rem / 60
 	let secs = rem - mins * 60
-	var buf: Array[U8, 32] = Array.Zero()
-	var p: I64 = 0
-	if hours > 0 {
-		p = WriteNonNegI64Buf32(var buf, p, hours)
-		buf[p] = b':'
-		p += 1
+	if hours == 0 {
+		var sbuf: Array[U8, 8] = Array.Zero()
+		sbuf[0] = (48 + mins / 10) as U8
+		sbuf[1] = (48 + mins % 10) as U8
+		sbuf[2] = b':'
+		sbuf[3] = (48 + secs / 10) as U8
+		sbuf[4] = (48 + secs % 10) as U8
+		return String.FromBytes(sbuf[0..5])
 	}
+	var buf: Array[U8, 32] = Array.Zero()
+	var p = WriteNonNegI64Buf32(var buf, 0, hours)
+	buf[p] = b':'
+	p += 1
 	buf[p] = (48 + mins / 10) as U8
 	buf[p + 1] = (48 + mins % 10) as U8
 	buf[p + 2] = b':'

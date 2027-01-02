@@ -86,6 +86,7 @@ def Spinner {
 	}
 
 	/// Returns the spinner glyph at `step` (wrapping cyclically, and handling negative steps or empty frames safely).
+	@Inline
 	pub fun FrameAt(self, step: I64) -> String {
 		let n = self.frames.Len()
 		if n == 0 {
@@ -126,6 +127,7 @@ def Spinner {
 	}
 
 	/// Appends a completion status line replacing the spinner glyph with `symbol` and `msg` (e.g. `✓ Done`) into `out`.
+	@Inline
 	pub fun FinishSymbolInto(self, var out: LineBuffer, symbol: String, msg: String) {
 		var wrote = false
 		if self.prefix.Len() > 0 {
